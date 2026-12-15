@@ -63,6 +63,7 @@ model User {
   expenses    ExpenseRequest[]
   meals       MealRecord[]
   deductions  PayrollDeduction[]
+  letters     Letter[]
 }
 
 /// タスク(成果報酬の元データ)
@@ -166,14 +167,14 @@ model PayrollDeduction {
 
 /// アプリ全体設定(1レコードのみ)
 model Setting {
-  id                   Int           @id @default(1)
-  companyName          String        @default("いとう開発部")
-  defaultPayrollMethod PayrollMethod @default(TASK_FIXED)
+  id                    Int           @id @default(1)
+  companyName           String        @default("いとう開発部")
+  defaultPayrollMethod  PayrollMethod @default(TASK_FIXED)
   /// 福利厚生の各項目を提供中か(false のときはメンバーに「ごめんなさい」表示)
-  benefitRetreatEnabled Boolean      @default(true)
-  benefitExpenseEnabled Boolean      @default(true)
-  benefitMealEnabled    Boolean      @default(true)
-  updatedAt            DateTime      @updatedAt
+  benefitRetreatEnabled Boolean       @default(true)
+  benefitExpenseEnabled Boolean       @default(true)
+  benefitMealEnabled    Boolean       @default(true)
+  updatedAt             DateTime      @updatedAt
 }
 
 /// 福利厚生: リトリートイベント(管理者が登録)
@@ -240,4 +241,40 @@ model ExpenseRequest {
 
   @@index([userId])
   @@index([status])
+}
+
+/// おてがみの種類
+enum LetterKind {
+  MESSAGE // 任意のメッセージ
+  PROCEDURE // 事務手続き(メンバーの対応が必要)
+}
+
+/// 事務手続きの種類(今後追加していく)
+enum ProcedureType {
+  NDA // 秘密保持契約(NDA)の締結
+}
+
+/// おてがみBOX: 管理者 → メンバーへのメッセージ / 事務手続き(宛先ごとに1レコード)
+model Letter {
+  id              String         @id @default(cuid())
+  recipientId     String
+  recipient       User           @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  senderId        String?
+  senderName      String // 送信者名のスナップショット
+  kind            LetterKind     @default(MESSAGE)
+  procedureType   ProcedureType?
+  title           String
+  body            String // メッセージ本文 / 手続きの本文(NDA 条文など)
+  readAt          DateTime? // メッセージを既読にした日時
+  completedAt     DateTime? // 手続きを完了(NDA なら同意・締結)した日時
+  signedName      String? // 手続き完了時に本人が入力した署名(氏名)
+  signatureImage  Bytes? // 手書き署名の画像(PNG)
+  signatureMime   String?
+  signedBodyHash  String? // 締結時点の本文の SHA-256(改ざん検知用)
+  signedIp        String? // 締結時のIPアドレス
+  signedUserAgent String? // 締結時のブラウザ情報
+  createdAt       DateTime       @default(now())
+
+  @@index([recipientId, createdAt])
+  @@index([createdAt])
 }

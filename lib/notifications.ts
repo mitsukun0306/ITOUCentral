@@ -1,7 +1,10 @@
 import { prisma } from "@/lib/db";
 import type { SessionUser } from "@/lib/auth";
+import { PROCEDURE_LABEL } from "@/lib/letters";
 
 export type NotificationKind =
+  | "LETTER_PROCEDURE" // おてがみ: 事務手続き(未完了)
+  | "LETTER_MESSAGE" // おてがみ: メッセージ(未読)
   | "COMPLETION_REQUEST" // タスク完了申請(管理者向け)
   | "ATTENDANCE_EDIT_REQUEST" // 勤怠変更申請(管理者向け)
   | "EXPENSE_REQUEST" // 経費申請(管理者向け)
@@ -17,10 +20,19 @@ export type AppNotification = {
   href: string;
   linkLabel: string;
   dueDate: string | null;
+  /** おてがみ(管理者からのメッセージ / 事務手続き)の場合のみ */
+  letter?: {
+    id: string;
+    body: string;
+    senderName: string;
+    createdAt: string;
+    procedureLabel: string | null;
+  };
 };
 
 /**
- * 現在のユーザー向け通知を、優先度順に並べて返す。
+ * 現在のユーザー向け「おてがみBOX」の項目を、優先度順に並べて返す。
+ * - 共通: 未完了の事務手続き → 未読のメッセージ(管理者から届いたおてがみ)
  * - 管理者: 完了申請 → 勤怠変更申請 → 期限超過 → 期限接近
  * - メンバー: 期限超過 → 期限接近 → 未着手(自分の担当分)
  */
@@ -34,6 +46,38 @@ export async function getNotifications(
   const list: AppNotification[] = [];
   const seen = new Set<string>();
   const isAdmin = user.role === "ADMIN";
+
+  // --- 共通: 管理者から届いたおてがみ(未完了の手続き → 未読メッセージ) ---
+  const letters = await prisma.letter.findMany({
+    where: {
+      recipientId: user.id,
+      OR: [
+        { kind: "PROCEDURE", completedAt: null },
+        { kind: "MESSAGE", readAt: null },
+      ],
+    },
+    orderBy: { createdAt: "asc" },
+  });
+  const letterItems = (procedure: boolean) =>
+    letters
+      .filter((l) => (l.kind === "PROCEDURE") === procedure)
+      .map<AppNotification>((l) => ({
+        id: `letter-${l.id}`,
+        kind: procedure ? "LETTER_PROCEDURE" : "LETTER_MESSAGE",
+        title: l.title,
+        detail: `${l.senderName} より`,
+        href: "/notifications",
+        linkLabel: "",
+        dueDate: null,
+        letter: {
+          id: l.id,
+          body: l.body,
+          senderName: l.senderName,
+          createdAt: l.createdAt.toISOString(),
+          procedureLabel: l.procedureType ? PROCEDURE_LABEL[l.procedureType] : null,
+        },
+      }));
+  list.push(...letterItems(true), ...letterItems(false));
 
   // --- 管理者: タスク完了申請 ---
   if (isAdmin) {
