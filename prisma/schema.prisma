@@ -63,6 +63,7 @@ model User {
   expenses    ExpenseRequest[]
   meals       MealRecord[]
   deductions  PayrollDeduction[]
+  letters     Letter[]
 }
 
 /// タスク(成果報酬の元データ)
@@ -240,4 +241,35 @@ model ExpenseRequest {
 
   @@index([userId])
   @@index([status])
+}
+
+/// おてがみの種類
+enum LetterKind {
+  MESSAGE // 任意のメッセージ
+  PROCEDURE // 事務手続き(メンバーの対応が必要)
+}
+
+/// 事務手続きの種類(今後追加していく)
+enum ProcedureType {
+  NDA // 秘密保持契約(NDA)の締結
+}
+
+/// おてがみBOX: 管理者 → メンバーへのメッセージ / 事務手続き(宛先ごとに1レコード)
+model Letter {
+  id            String         @id @default(cuid())
+  recipientId   String
+  recipient     User           @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  senderId      String?
+  senderName    String // 送信者名のスナップショット
+  kind          LetterKind     @default(MESSAGE)
+  procedureType ProcedureType?
+  title         String
+  body          String // メッセージ本文 / 手続きの本文(NDA 条文など)
+  readAt        DateTime? // メッセージを既読にした日時
+  completedAt   DateTime? // 手続きを完了(NDA なら同意・締結)した日時
+  signedName    String? // 手続き完了時に本人が入力した署名(氏名)
+  createdAt     DateTime       @default(now())
+
+  @@index([recipientId, createdAt])
+  @@index([createdAt])
 }

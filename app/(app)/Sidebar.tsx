@@ -8,7 +8,7 @@ import { logout } from "./logout/actions";
 
 const nav = [
   { href: "/dashboard", label: "ダッシュボード", icon: "▦" },
-  { href: "/notifications", label: "通知", icon: "🔔" },
+  { href: "/notifications", label: "おてがみBOX", icon: "📮" },
   { href: "/tasks", label: "タスク", icon: "✓" },
   { href: "/attendance", label: "勤怠", icon: "◷" },
   { href: "/payroll", label: "給与", icon: "¥" },
