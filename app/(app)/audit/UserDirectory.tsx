@@ -4,7 +4,7 @@ import {
   memberMonthlyPayout,
   PAYROLL_METHOD_LABEL,
 } from "@/lib/payroll";
-import { rankFor, MEAL_LIMIT } from "@/lib/rank";
+import { rankFor, MEAL_LIMIT, mealRateLabel } from "@/lib/rank";
 import { yen, formatDate, jstYearMonth } from "@/lib/format";
 import { RankBadge } from "@/components/RankBadge";
 
@@ -85,6 +85,7 @@ export async function UserDirectory() {
       yearTotal,
       rank,
       mealLimit: MEAL_LIMIT[rank.key],
+      mealRate: mealRateLabel(rank.key),
       payout: payouts[i],
       tasks: {
         total: countOf(t),
@@ -132,7 +133,7 @@ export async function UserDirectory() {
                 <th className={`${th} text-right`}>
                   確定済報酬実績({year}年)
                 </th>
-                <th className={`${th} text-right`}>食事補助 月限度額</th>
+                <th className={`${th} text-right`}>食事補助率 / 月限度額</th>
                 <th className={`${th} text-right`}>今月支給額</th>
                 <th className={th}>給与方式</th>
                 <th className={th}>タスク</th>
@@ -163,7 +164,12 @@ export async function UserDirectory() {
                     <RankBadge rankKey={r.rank.key} size="sm" />
                   </td>
                   <td className={`${td} text-right`}>{yen(r.yearTotal)}</td>
-                  <td className={`${td} text-right`}>{yen(r.mealLimit)}</td>
+                  <td className={`${td} text-right`}>
+                    {r.mealRate}
+                    <div className="text-[11px] text-gray-400">
+                      上限 {yen(r.mealLimit)}
+                    </div>
+                  </td>
                   <td className={`${td} text-right`}>
                     {yen(r.payout.amount)}
                     <div className="text-[11px] text-gray-400">

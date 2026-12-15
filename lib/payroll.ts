@@ -9,7 +9,13 @@ export {
   taskAmountDetail,
   type RewardTask,
 } from "@/lib/reward";
-import { rankFor, MEAL_LIMIT, type RankKey } from "@/lib/rank";
+import {
+  rankFor,
+  MEAL_LIMIT,
+  MEAL_RATE_PERMILLE,
+  mealAllowanceAmount,
+  type RankKey,
+} from "@/lib/rank";
 import type { BenefitToggles } from "@/lib/benefits";
 import type {
   PayrollDeduction,
@@ -34,13 +40,14 @@ export type MealAllowance = {
   rankKey: RankKey;
   rankLabel: string;
   limit: number;
+  ratePermille: number; // 補助率(千分率。600 = 60%)
   days: number; // 申請した日数(重複日は1)
   total: number; // 申請合計額
   eligible: boolean; // 月10日以上か
   allowance: number; // 実際に報酬へ加算される額
 };
 
-/** 指定月の食事補助額を算出(月10日以上でランク限度額まで支給) */
+/** 指定月の食事補助額を算出(月10日以上で、申請合計 × ランクの補助率を限度額まで支給) */
 export async function mealAllowanceForMonth(
   userId: string,
   year: number,
@@ -57,11 +64,12 @@ export async function mealAllowanceForMonth(
   const days = dayset.size;
   const total = records.reduce((s, r) => s + r.amount, 0);
   const eligible = days >= 10;
-  const allowance = eligible ? Math.min(total, limit) : 0;
+  const allowance = eligible ? mealAllowanceAmount(total, rank.key) : 0;
   return {
     rankKey: rank.key,
     rankLabel: rank.label,
     limit,
+    ratePermille: MEAL_RATE_PERMILLE[rank.key],
     days,
     total,
     eligible,

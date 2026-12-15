@@ -25,6 +25,32 @@ export const MEAL_LIMIT: Record<RankKey, number> = {
   RAINBOW: 100000,
 };
 
+/**
+ * ランクごとの食事補助率(千分率。600 = 60%)。
+ * ブロンズ 60% から始まり、ランクが上がるごとに 2.5% ずつ上がって最大 70%。
+ */
+export const MEAL_RATE_PERMILLE: Record<RankKey, number> = {
+  BRONZE: 600,
+  SILVER: 625,
+  GOLD: 650,
+  DIAMOND: 675,
+  RAINBOW: 700,
+};
+
+/** 補助率の表示用文字列(例: "62.5%") */
+export function mealRateLabel(key: RankKey): string {
+  return `${MEAL_RATE_PERMILLE[key] / 10}%`;
+}
+
+/**
+ * 食事補助額 = 承認済み申請合計 × ランクの補助率(円未満切り捨て)。
+ * ただしランクの月限度額を上限とする。
+ */
+export function mealAllowanceAmount(total: number, key: RankKey): number {
+  const subsidized = Math.floor((total * MEAL_RATE_PERMILLE[key]) / 1000);
+  return Math.min(subsidized, MEAL_LIMIT[key]);
+}
+
 export function rankFor(amount: number): Rank {
   for (const r of RANKS) {
     if (r.maxInclusive === null || amount <= r.maxInclusive) return r;

@@ -310,6 +310,7 @@ function MealSummary({
         </div>
         <Metric label={`${month}月の申請日数`} value={`${info.days} 日`} />
         <Metric label="申請合計" value={yen(info.total)} />
+        <Metric label="補助率" value={`${info.ratePermille / 10}%`} />
         <Metric label="月限度額" value={yen(info.limit)} />
         <div className="ml-auto text-right">
           <p className="text-xs text-gray-500">今月の食事補助(報酬に加算)</p>
@@ -328,7 +329,7 @@ function MealSummary({
         </div>
       </div>
       <p className="text-xs text-gray-400 mt-3">
-        管理者が承認した申請が月10日以上になると、ランクの限度額内で承認済み申請の合計額が報酬に加算されます({year}年{month}月)。
+        管理者が承認した申請が月10日以上になると、承認済み申請の合計額 × 補助率(ランクに応じて60%〜70%、円未満切り捨て)が、ランクの月限度額を上限に報酬へ加算されます({year}年{month}月)。
       </p>
     </div>
   );
