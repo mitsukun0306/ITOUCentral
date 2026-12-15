@@ -1,4 +1,10 @@
-import { rankFor, RANKS, MEAL_LIMIT, type RankKey } from "@/lib/rank";
+import {
+  rankFor,
+  RANKS,
+  MEAL_LIMIT,
+  mealRateLabel,
+  type RankKey,
+} from "@/lib/rank";
 
 const STYLE: Record<
   RankKey,
@@ -63,7 +69,7 @@ export function RankBadge({
         boxShadow: `0 2px 10px ${s.ring}`,
         backgroundSize: rank.key === "RAINBOW" ? "300% 100%" : undefined,
       }}
-      title={`食事補助 月限度額 ${MEAL_LIMIT[rank.key].toLocaleString("ja-JP")}円`}
+      title={`食事補助 ${mealRateLabel(rank.key)}(月限度額 ${MEAL_LIMIT[rank.key].toLocaleString("ja-JP")}円)`}
     >
       <span>{s.icon}</span>
       {rank.label}
