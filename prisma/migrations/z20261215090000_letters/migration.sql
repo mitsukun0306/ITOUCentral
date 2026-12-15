@@ -23,6 +23,11 @@ CREATE TABLE IF NOT EXISTS "Letter" (
     "readAt" TIMESTAMP(3),
     "completedAt" TIMESTAMP(3),
     "signedName" TEXT,
+    "signatureImage" BYTEA,
+    "signatureMime" TEXT,
+    "signedBodyHash" TEXT,
+    "signedIp" TEXT,
+    "signedUserAgent" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "Letter_pkey" PRIMARY KEY ("id")

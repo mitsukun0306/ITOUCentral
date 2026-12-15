@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { getNotifications } from "@/lib/notifications";
 import { formatDateTime } from "@/lib/format";
 import { PROCEDURE_LABEL } from "@/lib/letters";
+import { sha256 } from "@/lib/letter-proof";
 import { NotificationViewer } from "./NotificationViewer";
 import { LetterComposer } from "./LetterComposer";
 
@@ -28,6 +29,48 @@ function kindLabel(l: LetterRow): string {
   return l.kind === "PROCEDURE" && l.procedureType
     ? PROCEDURE_LABEL[l.procedureType]
     : "メッセージ";
+}
+
+type ProofRow = {
+  body: string;
+  completedAt: Date | null;
+  signedName: string | null;
+  signatureImage: Uint8Array | null;
+  signatureMime: string | null;
+  signedBodyHash: string | null;
+  signedIp: string | null;
+  signedUserAgent: string | null;
+};
+
+/** 締結の証跡(手書き署名・日時・本文ハッシュ・IP・ブラウザ) */
+function SignatureProof({ l }: { l: ProofRow }) {
+  if (!l.completedAt) return null;
+  const src = l.signatureImage
+    ? `data:${l.signatureMime ?? "image/png"};base64,${Buffer.from(l.signatureImage).toString("base64")}`
+    : null;
+  const intact = l.signedBodyHash ? sha256(l.body) === l.signedBodyHash : null;
+  return (
+    <div className="mt-2 rounded-lg border border-emerald-100 bg-emerald-50/40 p-3 text-xs text-gray-600 space-y-1">
+      {src && (
+        // eslint-disable-next-line @next/next/no-img-element -- data URL の署名画像
+        <img src={src} alt="手書き署名" className="h-20 bg-white rounded border border-gray-200" />
+      )}
+      <p>締結日時: {formatDateTime(l.completedAt)}</p>
+      {l.signedName && <p>氏名: {l.signedName}</p>}
+      {l.signedBodyHash && (
+        <p className="break-all">
+          本文ハッシュ(SHA-256): {l.signedBodyHash}{" "}
+          {intact ? (
+            <span className="text-emerald-600">(現在の本文と一致)</span>
+          ) : (
+            <span className="text-red-600">(現在の本文と不一致)</span>
+          )}
+        </p>
+      )}
+      {l.signedIp && <p>接続元IP: {l.signedIp}</p>}
+      {l.signedUserAgent && <p className="break-all">ブラウザ: {l.signedUserAgent}</p>}
+    </div>
+  );
 }
 
 export default async function NotificationsPage() {
@@ -109,10 +152,15 @@ export default async function NotificationsPage() {
                           <td className="py-2 pr-3 whitespace-nowrap">{l.recipient.name}</td>
                           <td className="py-2 pr-3 whitespace-nowrap">{kindLabel(l)}</td>
                           <td className="py-2 pr-3">{l.title}</td>
-                          <td className={`py-2 whitespace-nowrap ${st.cls}`}>
+                          <td className={`py-2 min-w-48 ${st.cls}`}>
                             {st.label}
-                            {l.signedName && (
-                              <span className="text-gray-400">(署名: {l.signedName})</span>
+                            {l.completedAt && (
+                              <details>
+                                <summary className="cursor-pointer text-xs text-gray-500">
+                                  署名と証跡を見る
+                                </summary>
+                                <SignatureProof l={l} />
+                              </details>
                             )}
                           </td>
                         </tr>
@@ -145,6 +193,7 @@ export default async function NotificationsPage() {
                     <div className="whitespace-pre-wrap text-sm text-gray-700 mt-2 max-h-80 overflow-y-auto">
                       {l.body}
                     </div>
+                    <SignatureProof l={l} />
                   </details>
                 </li>
               );

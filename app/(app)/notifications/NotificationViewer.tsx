@@ -4,6 +4,7 @@ import { useActionState, useState, useTransition } from "react";
 import Link from "next/link";
 import { formatDate, formatDateTime } from "@/lib/format";
 import type { AppNotification, NotificationKind } from "@/lib/notifications";
+import { SignaturePad } from "./SignaturePad";
 import {
   completeProcedure,
   markLetterRead,
@@ -172,6 +173,7 @@ function LetterBody({
   // React のフォーム action は送信後に入力をリセットするため、エラー時に入力が消えないよう制御コンポーネントにする
   const [agree, setAgree] = useState(false);
   const [signedName, setSignedName] = useState("");
+  const [signature, setSignature] = useState("");
 
   return (
     <div className="mt-4 space-y-4">
@@ -190,6 +192,7 @@ function LetterBody({
       {isProcedure ? (
         <form action={formAction} className="space-y-3">
           <input type="hidden" name="id" value={letter.id} />
+          <input type="hidden" name="signature" value={signature} />
           <label className="flex items-start gap-2 text-sm">
             <input
               type="checkbox"
@@ -202,7 +205,7 @@ function LetterBody({
           </label>
           <div>
             <label className="block text-sm text-gray-600 mb-1">
-              署名(登録されている氏名を入力)
+              氏名(登録されている氏名を入力)
             </label>
             <input
               name="signedName"
@@ -212,13 +215,20 @@ function LetterBody({
               className="w-full max-w-xs rounded-lg border border-gray-300 px-3 py-2 text-sm"
             />
           </div>
+          <div>
+            <label className="block text-sm text-gray-600 mb-1">手書き署名</label>
+            <SignaturePad onChange={setSignature} />
+          </div>
+          <p className="text-xs text-gray-400">
+            締結すると、署名・日時・本文のハッシュ値・接続元IP・ブラウザ情報が記録されます。
+          </p>
           {state.error && (
             <p className="text-sm text-red-600">{state.error}</p>
           )}
           <div className="flex items-center gap-3">
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || !signature}
               className="rounded-lg bg-brand text-white px-4 py-2 text-sm font-medium hover:bg-brand-dark disabled:opacity-50"
             >
               {submitting ? "送信中…" : "同意して締結する"}

@@ -1,6 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
+import { sha256 } from "@/lib/letter-proof";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
@@ -90,7 +92,24 @@ export async function markLetterRead(id: string): Promise<void> {
   revalidate();
 }
 
-/** 受信者: 事務手続き(NDA 等)に同意して完了する。署名は登録氏名と一致が必要 */
+const PNG_DATA_URL = "data:image/png;base64,";
+const MAX_SIGNATURE_BYTES = 300 * 1024;
+
+/** 手書き署名(canvas の PNG data URL)を検証してバイト列にする */
+function parseSignature(dataUrl: string): Buffer | null {
+  if (!dataUrl.startsWith(PNG_DATA_URL)) return null;
+  const buf = Buffer.from(dataUrl.slice(PNG_DATA_URL.length), "base64");
+  if (buf.length < 100 || buf.length > MAX_SIGNATURE_BYTES) return null;
+  // PNG のシグネチャ(先頭8バイト)を確認
+  const magic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (!magic.every((b, i) => buf[i] === b)) return null;
+  return buf;
+}
+
+/**
+ * 受信者: 事務手続き(NDA 等)に同意して完了する。
+ * 氏名(登録氏名と一致)+ 手書き署名が必要。証跡として本文ハッシュ・日時・IP・ブラウザ情報を残す。
+ */
 export async function completeProcedure(
   _prev: LetterFormState,
   formData: FormData,
@@ -99,6 +118,7 @@ export async function completeProcedure(
   const id = String(formData.get("id") ?? "");
   const signedName = String(formData.get("signedName") ?? "").trim();
   const agreed = formData.get("agree") === "on";
+  const signature = String(formData.get("signature") ?? "");
 
   const letter = await prisma.letter.findFirst({
     where: { id, recipientId: user.id, kind: "PROCEDURE" },
@@ -113,11 +133,31 @@ export async function completeProcedure(
     };
   }
 
+  if (!signature) return { error: "手書きで署名してください" };
+  const signatureImage = parseSignature(signature);
+  if (!signatureImage) return { error: "署名の画像が正しくありません。書き直してください" };
+
+  const h = await headers();
+  const ip =
+    h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || null;
+  const userAgent = h.get("user-agent")?.slice(0, 500) ?? null;
+
   const now = new Date();
-  await prisma.letter.update({
-    where: { id: letter.id },
-    data: { completedAt: now, readAt: letter.readAt ?? now, signedName },
+  // 二重送信対策: 未完了のときだけ更新する
+  const res = await prisma.letter.updateMany({
+    where: { id: letter.id, completedAt: null },
+    data: {
+      completedAt: now,
+      readAt: letter.readAt ?? now,
+      signedName,
+      signatureImage: new Uint8Array(signatureImage),
+      signatureMime: "image/png",
+      signedBodyHash: sha256(letter.body),
+      signedIp: ip,
+      signedUserAgent: userAgent,
+    },
   });
+  if (res.count === 0) return { error: "この手続きは完了済みです" };
   const label = letter.procedureType
     ? PROCEDURE_LABEL[letter.procedureType]
     : "事務手続き";
