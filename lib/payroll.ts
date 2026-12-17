@@ -271,3 +271,75 @@ export function sumDeductions(items: { amount: number }[]): number {
 export function netPay(gross: number, deduction: number): number {
   return gross - deduction;
 }
+
+/** 天引き項目が源泉徴収税か(項目名で判定。確定申告で「源泉徴収税額」として別掲する) */
+export function isWithholdingLabel(label: string): boolean {
+  return label.includes("源泉徴収");
+}
+
+export type AnnualStatementMonth = {
+  month: number;
+  status: PayrollStatus | null; // 確定 / 下書き / 未作成
+  gross: number; // 報酬額(天引き前。食事補助を含む)
+  withholding: number; // 天引きのうち源泉徴収税
+  otherDeduction: number; // 源泉徴収税以外の天引き
+  net: number; // 差引支給額
+};
+
+export type AnnualStatement = {
+  year: number;
+  months: AnnualStatementMonth[];
+  total: Omit<AnnualStatementMonth, "month" | "status">;
+  confirmedGross: number; // 確定済み月だけの報酬合計
+  unconfirmedMonths: number[]; // 報酬があるが未確定の月
+};
+
+/**
+ * 年間(1〜12月、暦年)の報酬明細。確定申告用。
+ * 各月の報酬額は給与画面と同じ memberMonthlyPayout(確定済みは確定額、未確定は見込み)。
+ */
+export async function annualStatement(
+  userId: string,
+  year: number,
+  defaultMethod: PayrollMethod,
+): Promise<AnnualStatement> {
+  const deductions = await prisma.payrollDeduction.findMany({
+    where: { userId, year },
+    select: { month: true, label: true, amount: true },
+  });
+
+  const months: AnnualStatementMonth[] = [];
+  for (let month = 1; month <= 12; month++) {
+    const payout = await memberMonthlyPayout(userId, year, month, defaultMethod);
+    const ds = deductions.filter((d) => d.month === month);
+    const withholding = sumDeductions(ds.filter((d) => isWithholdingLabel(d.label)));
+    const otherDeduction = sumDeductions(ds) - withholding;
+    months.push({
+      month,
+      status: payout.status,
+      gross: payout.amount,
+      withholding,
+      otherDeduction,
+      net: netPay(payout.amount, withholding + otherDeduction),
+    });
+  }
+
+  const sum = (k: "gross" | "withholding" | "otherDeduction" | "net") =>
+    months.reduce((s, m) => s + m[k], 0);
+  return {
+    year,
+    months,
+    total: {
+      gross: sum("gross"),
+      withholding: sum("withholding"),
+      otherDeduction: sum("otherDeduction"),
+      net: sum("net"),
+    },
+    confirmedGross: months
+      .filter((m) => m.status === "CONFIRMED")
+      .reduce((s, m) => s + m.gross, 0),
+    unconfirmedMonths: months
+      .filter((m) => m.status !== "CONFIRMED" && (m.gross !== 0 || m.withholding + m.otherDeduction !== 0))
+      .map((m) => m.month),
+  };
+}

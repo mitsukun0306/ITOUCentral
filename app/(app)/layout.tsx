@@ -16,7 +16,7 @@ export default async function AppLayout({
   return (
     <div className="min-h-screen flex flex-col md:flex-row">
       <Sidebar user={user} notifCount={notifCount} />
-      <main className="flex-1 min-w-0 p-4 md:p-8">
+      <main className="flex-1 min-w-0 p-4 md:p-8 print:p-0">
         <div className="max-w-6xl mx-auto">{children}</div>
       </main>
     </div>
