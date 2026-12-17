@@ -403,6 +403,8 @@ function MealForm({ year, month }: { year: number; month: number }) {
 
   async function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    // 同じ画像を選び直しても change が発火するようにリセット
+    e.target.value = "";
     setReceiptError(null);
     setReceiptBlob(null);
     if (preview) URL.revokeObjectURL(preview);
@@ -469,21 +471,37 @@ function MealForm({ year, month }: { year: number; month: number }) {
             />
           </label>
         </div>
-        <label className="block">
+        <div>
           <span className="block text-sm font-medium mb-1">
             領収書の写真 <span className="text-red-500">*</span>
           </span>
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={handleFileChange}
-            className="block w-full text-sm text-gray-600"
-          />
+          <div className="grid grid-cols-2 gap-2">
+            {/* カメラを直接起動(スマホ) */}
+            <label className="cursor-pointer rounded-lg border border-gray-300 px-3 py-2 text-center text-sm font-medium text-gray-700 hover:bg-gray-50">
+              📷 カメラで撮影
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleFileChange}
+                className="sr-only"
+              />
+            </label>
+            {/* 写真フォルダ(ギャラリー)・ファイルから選択 */}
+            <label className="cursor-pointer rounded-lg border border-gray-300 px-3 py-2 text-center text-sm font-medium text-gray-700 hover:bg-gray-50">
+              🖼️ 写真から選ぶ
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleFileChange}
+                className="sr-only"
+              />
+            </label>
+          </div>
           <span className="block text-xs text-gray-400 mt-1">
             送信前に自動で圧縮されます(端末容量への影響は最小限)
           </span>
-        </label>
+        </div>
         {compressing && (
           <p className="text-sm text-gray-500">画像を圧縮中...</p>
         )}
