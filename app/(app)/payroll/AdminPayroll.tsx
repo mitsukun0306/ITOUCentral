@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition, useActionState, useEffect } from "react";
+import Link from "next/link";
 import { MonthNav } from "@/components/MonthNav";
 import { PAYROLL_METHOD_LABEL, PAYROLL_METHODS } from "@/lib/payroll";
 import { yen } from "@/lib/format";
@@ -87,7 +88,15 @@ export function AdminPayroll({
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <h1 className="text-2xl font-bold">給与(管理)</h1>
+        <div className="flex items-center gap-3 flex-wrap">
+          <h1 className="text-2xl font-bold">給与(管理)</h1>
+        <Link
+          href="/payroll/statement"
+          className="text-sm px-3 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50"
+        >
+          年間報酬明細(確定申告用)
+        </Link>
+        </div>
         <MonthNav year={year} month={month} basePath="/payroll" />
       </div>
 

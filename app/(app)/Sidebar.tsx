@@ -45,7 +45,7 @@ export function Sidebar({
   return (
     <>
       {/* モバイル用ヘッダー */}
-      <div className="md:hidden flex items-center justify-between bg-white border-b border-gray-200 px-4 py-3">
+      <div className="md:hidden print:hidden flex items-center justify-between bg-white border-b border-gray-200 px-4 py-3">
         <span className="font-bold">
           ITOU<span className="text-brand">Central</span>
         </span>
@@ -66,7 +66,7 @@ export function Sidebar({
       <aside
         className={`${
           open ? "block" : "hidden"
-        } md:block w-full md:w-60 bg-white border-r border-gray-200 md:min-h-screen flex-shrink-0`}
+        } md:block print:hidden w-full md:w-60 bg-white border-r border-gray-200 md:min-h-screen flex-shrink-0`}
       >
         <div className="p-4 hidden md:block">
           <span className="text-lg font-bold">
