@@ -171,10 +171,11 @@ export async function UserDirectory() {
                     </div>
                   </td>
                   <td className={`${td} text-right`}>
-                    {yen(r.payout.amount)}
+                    {yen(r.payout.total)}
                     <div className="text-[11px] text-gray-400">
                       {r.payout.status === "CONFIRMED" ? "確定済" : "見込み"}
-                      {r.payout.meal > 0 && ` ・食事補助 ${yen(r.payout.meal)}`}
+                      {r.payout.task != null && ` ・タスク報酬 ${yen(r.payout.task)}`}
+                      {r.payout.welfare > 0 && ` ・厚生費 ${yen(r.payout.welfare)}`}
                     </div>
                   </td>
                   <td className={`${td} text-gray-600`}>

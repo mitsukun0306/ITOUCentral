@@ -5,6 +5,7 @@ import {
   computePayroll,
   memberMonthlyPayout,
   mealAllowanceForMonth,
+  expensesForMonth,
   taskAmount,
   taskAmountDetail,
   lateInfo,
@@ -12,7 +13,7 @@ import {
   deductionsForMonth,
   sumDeductions,
 } from "@/lib/payroll";
-import { jstYearMonth } from "@/lib/format";
+import { formatDate, jstYearMonth } from "@/lib/format";
 import { AdminPayroll } from "./AdminPayroll";
 import { MemberPayroll } from "./MemberPayroll";
 
@@ -49,22 +50,24 @@ export default async function PayrollPage({
         const saved = await prisma.payroll.findUnique({
           where: { userId_year_month: { userId: m.id, year, month } },
         });
-        // 保存済みならその方式、なければ現在の既定方式でプレビュー計算
-        const method = saved?.method ?? setting.defaultPayrollMethod;
-        const { amount: base } = await computePayroll(m.id, year, month, method);
-        // タスクベース方式は食事補助を上乗せしてプレビュー
-        const { allowance: meal } =
-          method === "MONTHLY_MANUAL"
-            ? { allowance: 0 }
-            : await mealAllowanceForMonth(m.id, year, month);
-        const computed = base + meal;
+        // 確定済みは凍結した内訳、未確定は最新の内訳(タスク報酬 / 食事補助 / 経費精算)
+        const payout = await memberMonthlyPayout(
+          m.id,
+          year,
+          month,
+          setting.defaultPayrollMethod,
+        );
         return {
           userId: m.id,
           name: m.name,
           payrollId: saved?.id ?? null,
-          method,
+          method: payout.method,
           savedAmount: saved?.amount ?? null,
-          computedAmount: computed,
+          task: payout.task,
+          meal: payout.meal,
+          expense: payout.expense,
+          reward: payout.amount,
+          total: payout.total,
           status: saved?.status ?? null,
           note: saved?.note ?? null,
           deduction: deductionByUser.get(m.id) ?? 0,
@@ -107,14 +110,38 @@ export default async function PayrollPage({
   );
   const { tasks } = await computePayroll(user.id, year, month, method);
   const deductions = await deductionsForMonth(user.id, year, month);
+  const [mealInfo, expenses] = await Promise.all([
+    mealAllowanceForMonth(user.id, year, month),
+    expensesForMonth(user.id, year, month),
+  ]);
 
   return (
     <MemberPayroll
       year={year}
       month={month}
       method={method}
-      amount={payout.amount}
+      task={payout.task}
+      meal={payout.meal}
+      expense={payout.expense}
+      total={payout.total}
       status={payout.status}
+      mealInfo={{
+        days: mealInfo.days,
+        total: mealInfo.total,
+        ratePermille: mealInfo.ratePermille,
+        limit: mealInfo.limit,
+        eligible: mealInfo.eligible,
+      }}
+      expenses={(payout.status === "CONFIRMED" && saved?.expenseAmount == null
+        ? []
+        : expenses.items
+      ).map((x) => ({
+        id: x.id,
+        title: x.title,
+        category: x.category,
+        date: formatDate(x.incurredOn ?? x.decidedAt),
+        amount: x.amount,
+      }))}
       note={saved?.note ?? null}
       deductionTotal={sumDeductions(deductions)}
       deductions={deductions.map((d) => ({

@@ -198,52 +198,119 @@ export async function getBenefitToggles(): Promise<BenefitToggles> {
   };
 }
 
+export type MonthExpense = {
+  id: string;
+  title: string;
+  category: string | null;
+  incurredOn: Date | null;
+  decidedAt: Date | null;
+  amount: number;
+};
+
 /**
- * メンバーの指定月の支給額を求める(表示用)。
- * - 確定済み: 確定額で固定(確定時に食事補助も含めて凍結)
- * - 手入力方式: 保存された入力額(食事補助は管理者が手入力に含める運用)
- * - それ以外(未確定のタスクベース): 最新のタスク・支給月から再計算 + 食事補助
- *   → タスクの支給月変更や食事補助の申請に即座に追従する。
+ * 指定月の給与に加算する経費精算(厚生費)。承認日(JST)がその月の承認済み申請。
+ * 経費は立替金の精算なので報酬額(ランク実績・年間明細の収入)には含めず、支給時に上乗せする。
+ */
+export async function expensesForMonth(
+  userId: string,
+  year: number,
+  month: number,
+): Promise<{ items: MonthExpense[]; total: number }> {
+  const [start, end] = monthRange(year, month);
+  const items = await prisma.expenseRequest.findMany({
+    where: { userId, status: "APPROVED", decidedAt: { gte: start, lt: end } },
+    orderBy: { decidedAt: "asc" },
+    select: {
+      id: true,
+      title: true,
+      category: true,
+      incurredOn: true,
+      decidedAt: true,
+      amount: true,
+    },
+  });
+  return { items, total: items.reduce((s, x) => s + x.amount, 0) };
+}
+
+/** 支給額の内訳 */
+export type PayoutBreakdown = {
+  /** 報酬額(タスク報酬 + 食事補助、または手入力額)。ランク実績・年間明細の収入はこの額 */
+  amount: number;
+  /** タスク報酬(手入力方式は手入力額)。内訳を保存する前に確定した月は null */
+  task: number | null;
+  /** 厚生費: 食事補助。内訳を保存する前に確定した月は null */
+  meal: number | null;
+  /** 厚生費: 経費精算 */
+  expense: number;
+  /** 厚生費の合計(食事補助が不明な月は経費のみ) */
+  welfare: number;
+  /** 支給額(天引き前)= 報酬額 + 経費精算 */
+  total: number;
+  status: PayrollStatus | null;
+  method: PayrollMethod;
+};
+
+function breakdown(
+  p: Omit<PayoutBreakdown, "welfare" | "total">,
+): PayoutBreakdown {
+  return {
+    ...p,
+    welfare: (p.meal ?? 0) + p.expense,
+    total: p.amount + p.expense,
+  };
+}
+
+/**
+ * メンバーの指定月の支給額と内訳(タスク報酬 / 厚生費)を求める(表示用)。
+ * - 確定済み: 確定時に凍結した額と内訳(内訳列の追加前に確定した月は内訳不明・経費 0)
+ * - 手入力方式: 保存された入力額をタスク報酬欄に(食事補助は管理者が手入力に含める運用)+ 経費精算
+ * - それ以外(未確定のタスクベース): 最新のタスク・支給月から再計算 + 食事補助 + 経費精算
+ *   → タスクの支給月変更や食事補助・経費の承認に即座に追従する。
  */
 export async function memberMonthlyPayout(
   userId: string,
   year: number,
   month: number,
   defaultMethod: PayrollMethod,
-): Promise<{
-  amount: number;
-  base: number;
-  meal: number;
-  status: PayrollStatus | null;
-  method: PayrollMethod;
-}> {
+): Promise<PayoutBreakdown> {
   const saved = await prisma.payroll.findUnique({
     where: { userId_year_month: { userId, year, month } },
   });
   const method = saved?.method ?? defaultMethod;
 
   if (saved?.status === "CONFIRMED") {
-    return {
+    const known = saved.taskAmount != null;
+    return breakdown({
       amount: saved.amount,
-      base: saved.amount,
-      meal: 0,
+      task: known ? saved.taskAmount : null,
+      meal: known ? (saved.mealAmount ?? 0) : null,
+      expense: saved.expenseAmount ?? 0,
       status: "CONFIRMED",
       method,
-    };
+    });
   }
+  const { total: expense } = await expensesForMonth(userId, year, month);
   if (method === "MONTHLY_MANUAL") {
     const base = saved?.amount ?? 0;
-    return { amount: base, base, meal: 0, status: saved?.status ?? null, method };
+    return breakdown({
+      amount: base,
+      task: base,
+      meal: 0,
+      expense,
+      status: saved?.status ?? null,
+      method,
+    });
   }
-  const { amount: base } = await computePayroll(userId, year, month, method);
+  const { amount: task } = await computePayroll(userId, year, month, method);
   const { allowance: meal } = await mealAllowanceForMonth(userId, year, month);
-  return {
-    amount: base + meal,
-    base,
+  return breakdown({
+    amount: task + meal,
+    task,
     meal,
+    expense,
     status: saved?.status ?? null,
     method,
-  };
+  })
 }
 
 /** 指定ユーザー・対象給与月の天引き一覧(登録順) */
@@ -280,16 +347,23 @@ export function isWithholdingLabel(label: string): boolean {
 export type AnnualStatementMonth = {
   month: number;
   status: PayrollStatus | null; // 確定 / 下書き / 未作成
-  gross: number; // 報酬額(天引き前。食事補助を含む)
+  task: number | null; // うちタスク報酬(内訳不明の月は null)
+  meal: number | null; // うち食事補助(内訳不明の月は null)
+  gross: number; // 報酬額(天引き前。タスク報酬 + 食事補助)
+  expense: number; // 経費精算(報酬額には含めず支給時に加算)
   withholding: number; // 天引きのうち源泉徴収税
   otherDeduction: number; // 源泉徴収税以外の天引き
-  net: number; // 差引支給額
+  net: number; // 差引支給額(報酬額 + 経費精算 − 天引き)
 };
 
 export type AnnualStatement = {
   year: number;
   months: AnnualStatementMonth[];
-  total: Omit<AnnualStatementMonth, "month" | "status">;
+  total: Omit<AnnualStatementMonth, "month" | "status" | "task" | "meal"> & {
+    task: number;
+    meal: number;
+  };
+  breakdownUnknownMonths: number[]; // 内訳を保存する前に確定した月(タスク報酬/食事補助の内訳なし)
   confirmedGross: number; // 確定済み月だけの報酬合計
   unconfirmedMonths: number[]; // 報酬があるが未確定の月
 };
@@ -317,20 +391,27 @@ export async function annualStatement(
     months.push({
       month,
       status: payout.status,
+      task: payout.task,
+      meal: payout.meal,
       gross: payout.amount,
+      expense: payout.expense,
       withholding,
       otherDeduction,
-      net: netPay(payout.amount, withholding + otherDeduction),
+      net: netPay(payout.total, withholding + otherDeduction),
     });
   }
 
-  const sum = (k: "gross" | "withholding" | "otherDeduction" | "net") =>
-    months.reduce((s, m) => s + m[k], 0);
+  const sum = (
+    k: "task" | "meal" | "gross" | "expense" | "withholding" | "otherDeduction" | "net",
+  ) => months.reduce((s, m) => s + (m[k] ?? 0), 0);
   return {
     year,
     months,
     total: {
+      task: sum("task"),
+      meal: sum("meal"),
       gross: sum("gross"),
+      expense: sum("expense"),
       withholding: sum("withholding"),
       otherDeduction: sum("otherDeduction"),
       net: sum("net"),
@@ -339,7 +420,14 @@ export async function annualStatement(
       .filter((m) => m.status === "CONFIRMED")
       .reduce((s, m) => s + m.gross, 0),
     unconfirmedMonths: months
-      .filter((m) => m.status !== "CONFIRMED" && (m.gross !== 0 || m.withholding + m.otherDeduction !== 0))
+      .filter(
+        (m) =>
+          m.status !== "CONFIRMED" &&
+          (m.gross !== 0 || m.expense !== 0 || m.withholding + m.otherDeduction !== 0),
+      )
+      .map((m) => m.month),
+    breakdownUnknownMonths: months
+      .filter((m) => m.task == null && m.gross !== 0)
       .map((m) => m.month),
   };
 }

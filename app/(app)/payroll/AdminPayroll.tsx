@@ -23,7 +23,11 @@ type Row = {
   payrollId: string | null;
   method: PayrollMethod;
   savedAmount: number | null;
-  computedAmount: number;
+  task: number | null; // タスク報酬(手入力方式は手入力額。内訳不明の確定月は null)
+  meal: number | null; // 厚生費: 食事補助(内訳不明の確定月は null)
+  expense: number; // 厚生費: 経費精算
+  reward: number; // 報酬額(タスク報酬 + 食事補助)
+  total: number; // 支給額(天引き前)= 報酬額 + 経費精算
   status: string | null;
   note: string | null;
   deduction: number; // この月の天引き合計
@@ -75,11 +79,14 @@ export function AdminPayroll({
   const [dedError, setDedError] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
-  const grossOf = (r: Row) =>
-    r.status === "CONFIRMED"
-      ? (r.savedAmount ?? r.computedAmount)
-      : r.computedAmount;
-  const total = rows.reduce((s, r) => s + grossOf(r), 0);
+  const welfareOf = (r: Row) => (r.meal ?? 0) + r.expense;
+  const taskTotal = rows.reduce((s, r) => s + (r.task ?? 0), 0);
+  const welfareTotal = rows.reduce((s, r) => s + welfareOf(r), 0);
+  const unknownTotal = rows.reduce(
+    (s, r) => s + (r.task == null ? r.reward : 0),
+    0,
+  );
+  const total = rows.reduce((s, r) => s + r.total, 0);
   const deductionTotal = rows.reduce((s, r) => s + r.deduction, 0);
   const confirmedUsers = new Set(
     rows.filter((r) => r.status === "CONFIRMED").map((r) => r.userId),
@@ -142,7 +149,8 @@ export function AdminPayroll({
               <tr className="text-left text-gray-400 border-b border-gray-100">
                 <th className="px-4 py-2 font-medium">メンバー</th>
                 <th className="px-4 py-2 font-medium">方式</th>
-                <th className="px-4 py-2 font-medium text-right">報酬額</th>
+                <th className="px-4 py-2 font-medium text-right">タスク報酬</th>
+                <th className="px-4 py-2 font-medium text-right">厚生費</th>
                 <th className="px-4 py-2 font-medium text-right">天引き</th>
                 <th className="px-4 py-2 font-medium text-right">
                   差引支給額
@@ -155,20 +163,42 @@ export function AdminPayroll({
             <tbody>
               {rows.map((r) => {
                 const confirmed = r.status === "CONFIRMED";
-                // 確定済みは保存額、未確定は常に最新のプレビュー額(食事補助込み)
-                const amount = grossOf(r);
-                const net = amount - r.deduction;
+                // 確定済みは凍結した内訳、未確定は常に最新のプレビュー(食事補助・経費精算込み)
+                const net = r.total - r.deduction;
+                const welfare = welfareOf(r);
                 return (
                   <tr key={r.userId} className="border-b border-gray-50">
                     <td className="px-4 py-2 font-medium">{r.name}</td>
                     <td className="px-4 py-2 text-gray-500 text-xs">
                       {PAYROLL_METHOD_LABEL[r.method]}
                     </td>
-                    <td className="px-4 py-2 text-right font-semibold">
-                      {yen(amount)}
+                    <td className="px-4 py-2 text-right font-semibold whitespace-nowrap">
+                      {r.task == null ? (
+                        <>
+                          {yen(r.reward)}
+                          <span className="block text-[10px] text-gray-400 font-normal">
+                            食事補助込み(内訳なし)
+                          </span>
+                        </>
+                      ) : (
+                        yen(r.task)
+                      )}
                       {r.savedAmount === null && (
                         <span className="block text-[10px] text-gray-400 font-normal">
                           未保存(見込み)
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2 text-right whitespace-nowrap text-emerald-700">
+                      {welfare > 0 ? yen(welfare) : "-"}
+                      {welfare > 0 && (
+                        <span className="block text-[10px] text-gray-400">
+                          {[
+                            r.meal ? `食事 ${yen(r.meal)}` : null,
+                            r.expense ? `経費 ${yen(r.expense)}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" / ")}
                         </span>
                       )}
                     </td>
@@ -247,7 +277,17 @@ export function AdminPayroll({
                 <td className="px-4 py-2" colSpan={2}>
                   合計
                 </td>
-                <td className="px-4 py-2 text-right">{yen(total)}</td>
+                <td className="px-4 py-2 text-right">
+                  {yen(taskTotal + unknownTotal)}
+                  {unknownTotal > 0 && (
+                    <span className="block text-[10px] text-gray-400 font-normal">
+                      うち内訳なし {yen(unknownTotal)}
+                    </span>
+                  )}
+                </td>
+                <td className="px-4 py-2 text-right text-emerald-700">
+                  {welfareTotal > 0 ? yen(welfareTotal) : "-"}
+                </td>
                 <td className="px-4 py-2 text-right text-red-600">
                   {deductionTotal > 0 ? `−${yen(deductionTotal)}` : "-"}
                 </td>
@@ -540,14 +580,17 @@ function ManualModal({ row, onClose }: { row: Row; onClose: () => void }) {
               name="amount"
               type="number"
               min={0}
-              defaultValue={row.savedAmount ?? row.computedAmount}
+              defaultValue={row.savedAmount ?? row.reward}
               className={inputCls}
             />
             {row.method !== "MONTHLY_MANUAL" && (
               <span className="block text-xs text-gray-400 mt-1">
-                自動計算値: {yen(row.computedAmount)}
+                自動計算値: {yen(row.reward)}
               </span>
             )}
+            <span className="block text-xs text-gray-400 mt-1">
+              ※経費精算(承認済みの経費)はこの金額とは別に自動で加算されます
+            </span>
           </label>
           <label className="block">
             <span className="block text-sm font-medium mb-1">備考</span>
