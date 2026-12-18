@@ -136,7 +136,11 @@ model Payroll {
   year        Int
   month       Int
   method      PayrollMethod
-  amount      Int           @default(0) // 計算結果 or 手入力額
+  amount      Int           @default(0) // 報酬額(タスク報酬 + 食事補助) or 手入力額。経費精算は含まない
+  // 確定時に凍結する内訳(未確定や、この列の追加前に確定したレコードは null)
+  taskAmount    Int? // タスク報酬(遅延減額後)
+  mealAmount    Int? // 厚生費: 食事補助
+  expenseAmount Int? // 厚生費: 経費精算(承認月の給与に加算。報酬額・ランク実績には含めない)
   note        String?
   status      PayrollStatus @default(DRAFT)
   confirmedAt DateTime?
@@ -241,6 +245,7 @@ model ExpenseRequest {
 
   @@index([userId])
   @@index([status])
+  @@index([status, decidedAt])
 }
 
 /// おてがみの種類

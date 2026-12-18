@@ -107,7 +107,16 @@ export function BenefitsPanel({
   allMeals: AllMealDTO[];
 }) {
   const [showEvent, setShowEvent] = useState(false);
+  const [expenseError, setExpenseError] = useState<string | null>(null);
   const [, startTransition] = useTransition();
+  // 経費の承認・却下・削除(給与確定済みの月は変更できないためエラーを表示)
+  const runExpense = (fn: () => Promise<{ error?: string }>) => {
+    setExpenseError(null);
+    startTransition(async () => {
+      const res = await fn();
+      if (res.error) setExpenseError(res.error);
+    });
+  };
   // オフの項目: メンバーには「ごめんなさい」のみ、管理者には案内バナー付きで通常表示
   const hidden = (key: BenefitKey) => !toggles[key] && !isAdmin;
 
@@ -198,23 +207,29 @@ export function BenefitsPanel({
       {/* 経費申請 */}
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">💳 経費申請</h2>
+        <p className="text-xs text-gray-500">
+          承認された経費は、承認した月の給与に「厚生費(経費精算)」として加算して支給されます。
+        </p>
         {!toggles.expense && isAdmin && <AdminOffNotice benefitKey="expense" />}
         {hidden("expense") ? (
           <UnavailableNotice benefitKey="expense" />
         ) : (
         <div className="grid gap-4 lg:grid-cols-3">
           <ExpenseForm />
-          <div className="lg:col-span-2">
+          <div className="lg:col-span-2 space-y-2">
+            {expenseError && (
+              <p className="text-sm text-red-600 bg-red-50 rounded-md px-3 py-2">
+                {expenseError}
+              </p>
+            )}
             <ExpenseList
               isAdmin={isAdmin}
               expenses={expenses}
-              onApprove={(id) =>
-                startTransition(() => approveExpense(id))
-              }
-              onReject={(id) => startTransition(() => rejectExpense(id))}
+              onApprove={(id) => runExpense(() => approveExpense(id))}
+              onReject={(id) => runExpense(() => rejectExpense(id))}
               onDelete={(id) => {
                 if (confirm("この申請を削除しますか?"))
-                  startTransition(() => deleteExpense(id));
+                  runExpense(() => deleteExpense(id));
               }}
             />
           </div>

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
-import { yen, jstMidnight, formatDate } from "@/lib/format";
+import { yen, jstMidnight, formatDate, jstYearMonth } from "@/lib/format";
 import { getBenefitToggles } from "@/lib/payroll";
 import { BENEFIT_ITEMS, benefitUnavailableMessage, type BenefitKey } from "@/lib/benefits";
 
@@ -29,6 +29,8 @@ async function benefitOffError(
 
 function revalidateAll() {
   revalidatePath("/benefits");
+  revalidatePath("/payroll");
+  revalidatePath("/dashboard");
   revalidatePath("/notifications");
 }
 
@@ -138,11 +140,44 @@ export async function submitExpense(
   return { ok: true };
 }
 
-async function decideExpense(id: string, status: "APPROVED" | "REJECTED") {
+/**
+ * 経費精算は承認月の給与(厚生費)に加算される。対象月の給与が確定済みだと
+ * 承認しても支給されない / 確定額とずれるため、その場合は変更を拒否する。
+ */
+async function expensePayrollLock(
+  userId: string,
+  decidedAt: Date,
+): Promise<string | null> {
+  const { year, month } = jstYearMonth(decidedAt);
+  const p = await prisma.payroll.findUnique({
+    where: { userId_year_month: { userId, year, month } },
+    select: { status: true },
+  });
+  return p?.status === "CONFIRMED"
+    ? `${year}年${month}月の給与が確定済みのため、経費精算を変更できません(給与画面で確定解除してから操作してください)`
+    : null;
+}
+
+export type ExpenseActionResult = { error?: string };
+
+async function decideExpense(
+  id: string,
+  status: "APPROVED" | "REJECTED",
+): Promise<ExpenseActionResult> {
   const admin = await requireAdmin();
+  const before = await prisma.expenseRequest.findUnique({ where: { id } });
+  if (!before) throw new Error("申請が見つかりません");
+  const now = new Date();
+  // 承認すると今月の給与に加算 / 承認済みを変更すると承認月の給与から外れる
+  const lock =
+    (status === "APPROVED" && (await expensePayrollLock(before.userId, now))) ||
+    (before.status === "APPROVED" &&
+      before.decidedAt &&
+      (await expensePayrollLock(before.userId, before.decidedAt)));
+  if (lock) return { error: lock };
   const rec = await prisma.expenseRequest.update({
     where: { id },
-    data: { status, decidedAt: new Date() },
+    data: { status, decidedAt: now },
     include: { user: { select: { name: true } } },
   });
   await logAudit(
@@ -151,18 +186,19 @@ async function decideExpense(id: string, status: "APPROVED" | "REJECTED") {
     `${rec.user.name} / ${rec.title} ${yen(rec.amount)}`,
   );
   revalidateAll();
+  return {};
 }
 
 export async function approveExpense(id: string) {
-  await decideExpense(id, "APPROVED");
+  return decideExpense(id, "APPROVED");
 }
 
 export async function rejectExpense(id: string) {
-  await decideExpense(id, "REJECTED");
+  return decideExpense(id, "REJECTED");
 }
 
 /** 申請の取消/削除。本人は未承認のみ、管理者は任意に削除可。 */
-export async function deleteExpense(id: string) {
+export async function deleteExpense(id: string): Promise<ExpenseActionResult> {
   const user = await requireUser();
   const rec = await prisma.expenseRequest.findUnique({
     where: { id },
@@ -176,6 +212,10 @@ export async function deleteExpense(id: string) {
       throw new Error("承認/却下済みの申請は取り消せません");
     }
   }
+  if (rec.status === "APPROVED" && rec.decidedAt) {
+    const lock = await expensePayrollLock(rec.userId, rec.decidedAt);
+    if (lock) return { error: lock };
+  }
   await prisma.expenseRequest.delete({ where: { id } });
   await logAudit(
     user,
@@ -183,6 +223,7 @@ export async function deleteExpense(id: string) {
     `${rec.user.name} / ${rec.title}`,
   );
   revalidateAll();
+  return {};
 }
 
 // ---------- 食事補助 ----------

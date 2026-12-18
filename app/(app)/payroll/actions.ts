@@ -4,7 +4,11 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { computePayroll, mealAllowanceForMonth } from "@/lib/payroll";
+import {
+  computePayroll,
+  expensesForMonth,
+  mealAllowanceForMonth,
+} from "@/lib/payroll";
 import { logAudit } from "@/lib/audit";
 import { yen } from "@/lib/format";
 import type { PayrollMethod } from "@/lib/generated/prisma";
@@ -115,9 +119,11 @@ export async function confirmPayroll(id: string) {
   const rec = await prisma.payroll.findUnique({ where: { id } });
   if (!rec) throw new Error("記録が見つかりません");
 
-  // 確定時に、タスクベース方式は最新の金額+食事補助を凍結する。
-  // 手入力方式は入力額をそのまま確定。
+  // 確定時に、タスクベース方式は最新のタスク報酬+食事補助を凍結する。
+  // 手入力方式は入力額をそのまま確定。経費精算はどちらも承認済み額を凍結する。
   let amount = rec.amount;
+  let taskAmount = rec.amount;
+  let mealAmount = 0;
   if (rec.method !== "MONTHLY_MANUAL") {
     const { amount: base } = await computePayroll(
       rec.userId,
@@ -130,17 +136,31 @@ export async function confirmPayroll(id: string) {
       rec.year,
       rec.month,
     );
+    taskAmount = base;
+    mealAmount = allowance;
     amount = base + allowance;
   }
+  const { total: expenseAmount } = await expensesForMonth(
+    rec.userId,
+    rec.year,
+    rec.month,
+  );
 
   await prisma.payroll.update({
     where: { id },
-    data: { status: "CONFIRMED", confirmedAt: new Date(), amount },
+    data: {
+      status: "CONFIRMED",
+      confirmedAt: new Date(),
+      amount,
+      taskAmount,
+      mealAmount,
+      expenseAmount,
+    },
   });
   await logAudit(
     admin,
     "給与を確定",
-    `${rec.year}年${rec.month}月 ¥${amount.toLocaleString("ja-JP")}`,
+    `${rec.year}年${rec.month}月 タスク報酬${yen(taskAmount)} 厚生費${yen(mealAmount + expenseAmount)}`,
   );
   revalidatePath("/payroll");
   revalidatePath("/dashboard");
@@ -151,7 +171,14 @@ export async function unconfirmPayroll(id: string) {
   const rec = await prisma.payroll.findUnique({ where: { id } });
   await prisma.payroll.update({
     where: { id },
-    data: { status: "DRAFT", confirmedAt: null },
+    // 内訳は再確定時に最新値で取り直す
+    data: {
+      status: "DRAFT",
+      confirmedAt: null,
+      taskAmount: null,
+      mealAmount: null,
+      expenseAmount: null,
+    },
   });
   await logAudit(
     admin,

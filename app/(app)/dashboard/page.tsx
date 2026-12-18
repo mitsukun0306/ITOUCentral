@@ -44,13 +44,15 @@ export default async function DashboardPage() {
         memberMonthlyPayout(m.id, year, month, setting.defaultPayrollMethod),
       ),
     );
-    orgMonthlyTotal = results.reduce((s, r) => s + r.amount, 0);
+    orgMonthlyTotal = results.reduce((s, r) => s + r.total, 0);
   }
 
   // メンバー向け: 確定済報酬実績(今年の確定合計)と 今月末支給額
   let confirmedYearTotal = 0;
   let thisMonthAmount = myMonthly.amount;
   let thisMonthStatus: string | null = null;
+  let thisMonthTask: number | null = null;
+  let thisMonthWelfare = 0;
   if (!isAdmin) {
     const [agg, payout] = await Promise.all([
       prisma.payroll.aggregate({
@@ -61,7 +63,9 @@ export default async function DashboardPage() {
       memberMonthlyPayout(user.id, year, month, setting.defaultPayrollMethod),
     ]);
     confirmedYearTotal = agg._sum.amount ?? 0;
-    thisMonthAmount = payout.amount;
+    thisMonthAmount = payout.total;
+    thisMonthTask = payout.task;
+    thisMonthWelfare = payout.welfare;
     thisMonthStatus = payout.status;
   }
 
@@ -96,6 +100,12 @@ export default async function DashboardPage() {
               <p className="text-[11px] text-white/60 mt-0.5">
                 {thisMonthStatus === "CONFIRMED" ? "確定済" : "見込み(未確定)"}
               </p>
+              {thisMonthTask != null && (
+                <p className="text-[11px] text-white/70 mt-1">
+                  タスク報酬 {yen(thisMonthTask)}
+                  {thisMonthWelfare > 0 && ` ・ 厚生費 ${yen(thisMonthWelfare)}`}
+                </p>
+              )}
             </div>
           </div>
         </div>

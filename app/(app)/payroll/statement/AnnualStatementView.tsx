@@ -41,7 +41,9 @@ export function AnnualStatementView({
   years: number[];
 }) {
   const router = useRouter();
-  const { year, months, total, confirmedGross, unconfirmedMonths } = statement;
+  const { year, months, total, confirmedGross, unconfirmedMonths, breakdownUnknownMonths } =
+    statement;
+  const opt = (v: number | null) => (v == null ? "―" : yen(v));
 
   const go = (y: number, uid: string) => {
     const q = new URLSearchParams({ year: String(y) });
@@ -50,17 +52,42 @@ export function AnnualStatementView({
   };
 
   const downloadCsv = () => {
-    const header = ["年", "月", "状態", "報酬額(天引き前)", "源泉徴収税額", "その他天引き", "差引支給額"];
-    const rows = months.map((m) => [
+    const header = [
+      "年",
+      "月",
+      "状態",
+      "タスク報酬",
+      "食事補助",
+      "報酬額(天引き前)",
+      "経費精算",
+      "源泉徴収税額",
+      "その他天引き",
+      "差引支給額",
+    ];
+    const rows: (string | number)[][] = months.map((m) => [
       year,
       m.month,
-      statusLabel(m.status, m.gross),
+      statusLabel(m.status, m.gross + m.expense),
+      m.task ?? "",
+      m.meal ?? "",
       m.gross,
+      m.expense,
       m.withholding,
       m.otherDeduction,
       m.net,
     ]);
-    rows.push([year, "合計", "", total.gross, total.withholding, total.otherDeduction, total.net]);
+    rows.push([
+      year,
+      "合計",
+      "",
+      total.task,
+      total.meal,
+      total.gross,
+      total.expense,
+      total.withholding,
+      total.otherDeduction,
+      total.net,
+    ]);
     const lines = [
       [`${companyName} 年間報酬明細`],
       [`対象者`, memberName],
@@ -166,24 +193,37 @@ export function AnnualStatementView({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-5">
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mt-5">
           <Stat label="報酬額 合計(天引き前)" value={yen(total.gross)} strong />
+          <Stat label="うちタスク報酬" value={yen(total.task)} />
+          <Stat label="うち食事補助(厚生費)" value={yen(total.meal)} />
+          <Stat label="経費精算 合計(厚生費・報酬額外)" value={yen(total.expense)} />
           <Stat label="源泉徴収税額 合計" value={yen(total.withholding)} />
           <Stat label="その他天引き 合計" value={yen(total.otherDeduction)} />
           <Stat label="差引支給額 合計" value={yen(total.net)} />
         </div>
+        {breakdownUnknownMonths.length > 0 && (
+          <p className="text-xs text-amber-700 mt-2">
+            {breakdownUnknownMonths.map((m) => `${m}月`).join("・")}
+            は内訳を記録する前に確定したため、タスク報酬・食事補助の内訳がありません(報酬額には含まれています)。
+          </p>
+        )}
         {confirmedGross !== total.gross && (
           <p className="text-xs text-gray-500 mt-2">
             うち確定済みの報酬額: {yen(confirmedGross)}
           </p>
         )}
 
-        <table className="w-full text-sm mt-6">
+        <div className="overflow-x-auto mt-6">
+        <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-gray-400 border-b border-gray-200">
               <th className="py-2 pr-2 font-medium">月</th>
               <th className="py-2 px-2 font-medium">状態</th>
+              <th className="py-2 px-2 font-medium text-right">タスク報酬</th>
+              <th className="py-2 px-2 font-medium text-right">食事補助</th>
               <th className="py-2 px-2 font-medium text-right">報酬額</th>
+              <th className="py-2 px-2 font-medium text-right">経費精算</th>
               <th className="py-2 px-2 font-medium text-right">源泉徴収税額</th>
               <th className="py-2 px-2 font-medium text-right">その他天引き</th>
               <th className="py-2 pl-2 font-medium text-right">差引支給額</th>
@@ -202,10 +242,13 @@ export function AnnualStatementView({
                         : "bg-gray-100 text-gray-500"
                     }`}
                   >
-                    {statusLabel(m.status, m.gross)}
+                    {statusLabel(m.status, m.gross + m.expense)}
                   </span>
                 </td>
+                <td className="py-2 px-2 text-right whitespace-nowrap">{opt(m.task)}</td>
+                <td className="py-2 px-2 text-right whitespace-nowrap">{opt(m.meal)}</td>
                 <td className="py-2 px-2 text-right font-medium whitespace-nowrap">{yen(m.gross)}</td>
+                <td className="py-2 px-2 text-right whitespace-nowrap">{yen(m.expense)}</td>
                 <td className="py-2 px-2 text-right whitespace-nowrap">{yen(m.withholding)}</td>
                 <td className="py-2 px-2 text-right whitespace-nowrap">{yen(m.otherDeduction)}</td>
                 <td className="py-2 pl-2 text-right whitespace-nowrap">{yen(m.net)}</td>
@@ -223,7 +266,10 @@ export function AnnualStatementView({
               <td className="py-2 pr-2" colSpan={2}>
                 合計
               </td>
+              <td className="py-2 px-2 text-right">{yen(total.task)}</td>
+              <td className="py-2 px-2 text-right">{yen(total.meal)}</td>
               <td className="py-2 px-2 text-right">{yen(total.gross)}</td>
+              <td className="py-2 px-2 text-right">{yen(total.expense)}</td>
               <td className="py-2 px-2 text-right">{yen(total.withholding)}</td>
               <td className="py-2 px-2 text-right">{yen(total.otherDeduction)}</td>
               <td className="py-2 pl-2 text-right">{yen(total.net)}</td>
@@ -231,9 +277,11 @@ export function AnnualStatementView({
             </tr>
           </tbody>
         </table>
+        </div>
 
         <ul className="text-xs text-gray-500 mt-5 space-y-1 list-disc pl-4">
-          <li>報酬額は天引き前の金額で、食事補助を含みます。確定申告の「収入金額」には通常この報酬額を使います。</li>
+          <li>報酬額は天引き前の金額で、タスク報酬と食事補助(厚生費)の合計です。確定申告の「収入金額」には通常この報酬額を使います。</li>
+          <li>経費精算は立替えた経費の払い戻し(厚生費)のため報酬額には含めず、差引支給額にだけ加算しています。</li>
           <li>源泉徴収税額は、天引きのうち項目名に「源泉徴収」を含むものの合計です。</li>
           <li>各月は給与月(タスクの支給月)ごとの集計で、実際の振込日とは異なる場合があります。</li>
           <li>本明細は社内システムによる参考資料です。法定の支払調書ではありません。</li>
