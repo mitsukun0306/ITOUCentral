@@ -176,6 +176,7 @@ export async function UserDirectory() {
                       {r.payout.status === "CONFIRMED" ? "確定済" : "見込み"}
                       {r.payout.task != null && ` ・タスク報酬 ${yen(r.payout.task)}`}
                       {r.payout.welfare > 0 && ` ・厚生費 ${yen(r.payout.welfare)}`}
+                      {r.payout.bonus > 0 && ` ・特別支給 ${yen(r.payout.bonus)}`}
                     </div>
                   </td>
                   <td className={`${td} text-gray-600`}>

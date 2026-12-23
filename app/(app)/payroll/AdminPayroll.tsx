@@ -26,8 +26,9 @@ type Row = {
   task: number | null; // タスク報酬(手入力方式は手入力額。内訳不明の確定月は null)
   meal: number | null; // 厚生費: 食事補助(内訳不明の確定月は null)
   expense: number; // 厚生費: 経費精算
+  bonus: number; // 特別支給(ルーレット当選額)
   reward: number; // 報酬額(タスク報酬 + 食事補助)
-  total: number; // 支給額(天引き前)= 報酬額 + 経費精算
+  total: number; // 支給額(天引き前)= 報酬額 + 経費精算 + 特別支給
   status: string | null;
   note: string | null;
   deduction: number; // この月の天引き合計
@@ -77,11 +78,14 @@ export function AdminPayroll({
   // null: 閉じる / "new": 新規 / Deduction: 編集
   const [dedEditing, setDedEditing] = useState<Deduction | "new" | null>(null);
   const [dedError, setDedError] = useState<string | null>(null);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
   const welfareOf = (r: Row) => (r.meal ?? 0) + r.expense;
   const taskTotal = rows.reduce((s, r) => s + (r.task ?? 0), 0);
   const welfareTotal = rows.reduce((s, r) => s + welfareOf(r), 0);
+  const bonusTotal = rows.reduce((s, r) => s + r.bonus, 0);
+  const showBonus = bonusTotal > 0; // 特別支給がある月だけ列を出す
   const unknownTotal = rows.reduce(
     (s, r) => s + (r.task == null ? r.reward : 0),
     0,
@@ -142,6 +146,12 @@ export function AdminPayroll({
         </p>
       </div>
 
+      {confirmError && (
+        <p className="text-sm text-red-600 bg-red-50 rounded-md px-3 py-2">
+          {confirmError}
+        </p>
+      )}
+
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -151,6 +161,9 @@ export function AdminPayroll({
                 <th className="px-4 py-2 font-medium">方式</th>
                 <th className="px-4 py-2 font-medium text-right">タスク報酬</th>
                 <th className="px-4 py-2 font-medium text-right">厚生費</th>
+                {showBonus && (
+                  <th className="px-4 py-2 font-medium text-right">特別支給</th>
+                )}
                 <th className="px-4 py-2 font-medium text-right">天引き</th>
                 <th className="px-4 py-2 font-medium text-right">
                   差引支給額
@@ -202,6 +215,11 @@ export function AdminPayroll({
                         </span>
                       )}
                     </td>
+                    {showBonus && (
+                      <td className="px-4 py-2 text-right whitespace-nowrap text-amber-700">
+                        {r.bonus > 0 ? yen(r.bonus) : "-"}
+                      </td>
+                    )}
                     <td className="px-4 py-2 text-right text-red-600">
                       {r.deduction > 0 ? `−${yen(r.deduction)}` : "-"}
                     </td>
@@ -242,9 +260,10 @@ export function AdminPayroll({
                           </button>
                           <button
                             onClick={() =>
-                              startTransition(() =>
-                                confirmPayroll(r.payrollId!),
-                              )
+                              startTransition(async () => {
+                                const res = await confirmPayroll(r.payrollId!);
+                                setConfirmError(res.error ?? null);
+                              })
                             }
                             className="text-green-600 text-xs hover:underline"
                           >
@@ -288,6 +307,11 @@ export function AdminPayroll({
                 <td className="px-4 py-2 text-right text-emerald-700">
                   {welfareTotal > 0 ? yen(welfareTotal) : "-"}
                 </td>
+                {showBonus && (
+                  <td className="px-4 py-2 text-right text-amber-700">
+                    {yen(bonusTotal)}
+                  </td>
+                )}
                 <td className="px-4 py-2 text-right text-red-600">
                   {deductionTotal > 0 ? `−${yen(deductionTotal)}` : "-"}
                 </td>
@@ -589,7 +613,7 @@ function ManualModal({ row, onClose }: { row: Row; onClose: () => void }) {
               </span>
             )}
             <span className="block text-xs text-gray-400 mt-1">
-              ※経費精算(承認済みの経費)はこの金額とは別に自動で加算されます
+              ※経費精算(承認済みの経費)と特別支給(ルーレット)はこの金額とは別に自動で加算されます
             </span>
           </label>
           <label className="block">

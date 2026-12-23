@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
+import { settleJackpotIfNeeded } from "@/lib/roulette-campaign";
 import { prisma } from "@/lib/db";
 import { annualStatement, getSetting } from "@/lib/payroll";
 import { formatDate, jstYearMonth } from "@/lib/format";
@@ -12,6 +13,7 @@ export default async function PayrollStatementPage({
   searchParams: Promise<{ year?: string; user?: string }>;
 }) {
   const user = await requireUser();
+  await settleJackpotIfNeeded(); // 期間終了後のルーレット10万円の繰り上げ当選
   const params = await searchParams;
   const nowYear = jstYearMonth().year;
   const parsed = Number(params.year);

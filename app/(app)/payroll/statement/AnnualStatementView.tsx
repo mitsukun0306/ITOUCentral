@@ -60,6 +60,7 @@ export function AnnualStatementView({
       "食事補助",
       "報酬額(天引き前)",
       "経費精算",
+      "特別支給",
       "源泉徴収税額",
       "その他天引き",
       "差引支給額",
@@ -67,11 +68,12 @@ export function AnnualStatementView({
     const rows: (string | number)[][] = months.map((m) => [
       year,
       m.month,
-      statusLabel(m.status, m.gross + m.expense),
+      statusLabel(m.status, m.gross + m.expense + m.bonus),
       m.task ?? "",
       m.meal ?? "",
       m.gross,
       m.expense,
+      m.bonus,
       m.withholding,
       m.otherDeduction,
       m.net,
@@ -84,6 +86,7 @@ export function AnnualStatementView({
       total.meal,
       total.gross,
       total.expense,
+      total.bonus,
       total.withholding,
       total.otherDeduction,
       total.net,
@@ -198,6 +201,9 @@ export function AnnualStatementView({
           <Stat label="うちタスク報酬" value={yen(total.task)} />
           <Stat label="うち食事補助(厚生費)" value={yen(total.meal)} />
           <Stat label="経費精算 合計(厚生費・報酬額外)" value={yen(total.expense)} />
+          {total.bonus > 0 && (
+            <Stat label="特別支給 合計(報酬額外)" value={yen(total.bonus)} />
+          )}
           <Stat label="源泉徴収税額 合計" value={yen(total.withholding)} />
           <Stat label="その他天引き 合計" value={yen(total.otherDeduction)} />
           <Stat label="差引支給額 合計" value={yen(total.net)} />
@@ -224,6 +230,9 @@ export function AnnualStatementView({
               <th className="py-2 px-2 font-medium text-right">食事補助</th>
               <th className="py-2 px-2 font-medium text-right">報酬額</th>
               <th className="py-2 px-2 font-medium text-right">経費精算</th>
+              {total.bonus > 0 && (
+                <th className="py-2 px-2 font-medium text-right">特別支給</th>
+              )}
               <th className="py-2 px-2 font-medium text-right">源泉徴収税額</th>
               <th className="py-2 px-2 font-medium text-right">その他天引き</th>
               <th className="py-2 pl-2 font-medium text-right">差引支給額</th>
@@ -242,13 +251,16 @@ export function AnnualStatementView({
                         : "bg-gray-100 text-gray-500"
                     }`}
                   >
-                    {statusLabel(m.status, m.gross + m.expense)}
+                    {statusLabel(m.status, m.gross + m.expense + m.bonus)}
                   </span>
                 </td>
                 <td className="py-2 px-2 text-right whitespace-nowrap">{opt(m.task)}</td>
                 <td className="py-2 px-2 text-right whitespace-nowrap">{opt(m.meal)}</td>
                 <td className="py-2 px-2 text-right font-medium whitespace-nowrap">{yen(m.gross)}</td>
                 <td className="py-2 px-2 text-right whitespace-nowrap">{yen(m.expense)}</td>
+                {total.bonus > 0 && (
+                  <td className="py-2 px-2 text-right whitespace-nowrap">{yen(m.bonus)}</td>
+                )}
                 <td className="py-2 px-2 text-right whitespace-nowrap">{yen(m.withholding)}</td>
                 <td className="py-2 px-2 text-right whitespace-nowrap">{yen(m.otherDeduction)}</td>
                 <td className="py-2 pl-2 text-right whitespace-nowrap">{yen(m.net)}</td>
@@ -270,6 +282,9 @@ export function AnnualStatementView({
               <td className="py-2 px-2 text-right">{yen(total.meal)}</td>
               <td className="py-2 px-2 text-right">{yen(total.gross)}</td>
               <td className="py-2 px-2 text-right">{yen(total.expense)}</td>
+              {total.bonus > 0 && (
+                <td className="py-2 px-2 text-right">{yen(total.bonus)}</td>
+              )}
               <td className="py-2 px-2 text-right">{yen(total.withholding)}</td>
               <td className="py-2 px-2 text-right">{yen(total.otherDeduction)}</td>
               <td className="py-2 pl-2 text-right">{yen(total.net)}</td>
@@ -282,6 +297,9 @@ export function AnnualStatementView({
         <ul className="text-xs text-gray-500 mt-5 space-y-1 list-disc pl-4">
           <li>報酬額は天引き前の金額で、タスク報酬と食事補助(厚生費)の合計です。確定申告の「収入金額」には通常この報酬額を使います。</li>
           <li>経費精算は立替えた経費の払い戻し(厚生費)のため報酬額には含めず、差引支給額にだけ加算しています。</li>
+          {total.bonus > 0 && (
+            <li>特別支給はルーレットの当選額です。報酬額には含めていませんが、受け取ったお金なので、申告での扱い(収入に加えるかなど)は税務署や税理士に確認してください。</li>
+          )}
           <li>源泉徴収税額は、天引きのうち項目名に「源泉徴収」を含むものの合計です。</li>
           <li>各月は給与月(タスクの支給月)ごとの集計で、実際の振込日とは異なる場合があります。</li>
           <li>本明細は社内システムによる参考資料です。法定の支払調書ではありません。</li>
