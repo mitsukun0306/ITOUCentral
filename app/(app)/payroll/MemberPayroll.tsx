@@ -44,6 +44,7 @@ export function MemberPayroll({
   task,
   meal,
   expense,
+  bonus,
   total,
   status,
   mealInfo,
@@ -59,6 +60,7 @@ export function MemberPayroll({
   task: number | null; // タスク報酬(内訳不明の確定月は null)
   meal: number | null; // 食事補助(内訳不明の確定月は null)
   expense: number; // 経費精算
+  bonus: number; // 特別支給(ルーレット当選額)
   total: number; // 支給額(天引き前)
   status: string | null;
   mealInfo: MealInfo;
@@ -103,7 +105,7 @@ export function MemberPayroll({
         <p className="text-4xl font-bold text-brand mt-2">{yen(net)}</p>
         <p className="text-xs text-gray-400 mt-1">差引支給額</p>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4">
+        <div className={`grid grid-cols-2 gap-3 mt-4 ${bonus > 0 ? "sm:grid-cols-5" : "sm:grid-cols-4"}`}>
           <Summary
             label={
               task == null
@@ -112,13 +114,16 @@ export function MemberPayroll({
                   ? "報酬(手入力)"
                   : "タスク報酬"
             }
-            value={yen(task ?? total - expense)}
+            value={yen(task ?? total - expense - bonus)}
           />
           <Summary
             label={meal == null ? "厚生費(経費精算)" : "厚生費(食事補助・経費)"}
             value={yen(welfare)}
             accent="text-emerald-700"
           />
+          {bonus > 0 && (
+            <Summary label="特別支給" value={yen(bonus)} accent="text-amber-700" />
+          )}
           <Summary label="天引き" value={deductionTotal > 0 ? `−${yen(deductionTotal)}` : "¥0"} accent={deductionTotal > 0 ? "text-red-600" : undefined} />
           <Summary label="差引支給額" value={yen(net)} strong />
         </div>
@@ -263,6 +268,18 @@ export function MemberPayroll({
           </tbody>
         </table>
       </div>
+
+      {bonus > 0 && (
+        <div className="bg-white rounded-xl border border-gray-200 px-4 py-3 flex items-center justify-between gap-3">
+          <div>
+            <h2 className="font-semibold">特別支給</h2>
+            <p className="text-xs text-gray-400 mt-0.5">
+              クリスマス特別ルーレットの当選額(ランクの報酬実績には含まれません)
+            </p>
+          </div>
+          <p className="font-semibold text-amber-700 whitespace-nowrap">{yen(bonus)}</p>
+        </div>
+      )}
 
       {deductions.length > 0 && (
         <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">

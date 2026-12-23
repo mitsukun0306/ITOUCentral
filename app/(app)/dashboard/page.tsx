@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
+import { settleJackpotIfNeeded } from "@/lib/roulette-campaign";
 import { prisma } from "@/lib/db";
 import {
   getSetting,
@@ -13,6 +14,7 @@ import { RankBadge } from "@/components/RankBadge";
 
 export default async function DashboardPage() {
   const user = await requireUser();
+  await settleJackpotIfNeeded(); // 期間終了後のルーレット10万円の繰り上げ当選
   const setting = await getSetting();
   const { year, month } = jstYearMonth();
 
@@ -53,6 +55,7 @@ export default async function DashboardPage() {
   let thisMonthStatus: string | null = null;
   let thisMonthTask: number | null = null;
   let thisMonthWelfare = 0;
+  let thisMonthBonus = 0;
   if (!isAdmin) {
     const [agg, payout] = await Promise.all([
       prisma.payroll.aggregate({
@@ -66,6 +69,7 @@ export default async function DashboardPage() {
     thisMonthAmount = payout.total;
     thisMonthTask = payout.task;
     thisMonthWelfare = payout.welfare;
+    thisMonthBonus = payout.bonus;
     thisMonthStatus = payout.status;
   }
 
@@ -104,6 +108,7 @@ export default async function DashboardPage() {
                 <p className="text-[11px] text-white/70 mt-1">
                   タスク報酬 {yen(thisMonthTask)}
                   {thisMonthWelfare > 0 && ` ・ 厚生費 ${yen(thisMonthWelfare)}`}
+                  {thisMonthBonus > 0 && ` ・ 特別支給 ${yen(thisMonthBonus)}`}
                 </p>
               )}
             </div>

@@ -57,13 +57,14 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  tasks       Task[]
-  attendances Attendance[]
-  payrolls    Payroll[]
-  expenses    ExpenseRequest[]
-  meals       MealRecord[]
-  deductions  PayrollDeduction[]
-  letters     Letter[]
+  tasks         Task[]
+  attendances   Attendance[]
+  payrolls      Payroll[]
+  expenses      ExpenseRequest[]
+  meals         MealRecord[]
+  deductions    PayrollDeduction[]
+  letters       Letter[]
+  rouletteSpins RouletteSpin[]
 }
 
 /// タスク(成果報酬の元データ)
@@ -130,22 +131,23 @@ model Attendance {
 
 /// 給与(月次)
 model Payroll {
-  id          String        @id @default(cuid())
-  userId      String
-  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  year        Int
-  month       Int
-  method      PayrollMethod
-  amount      Int           @default(0) // 報酬額(タスク報酬 + 食事補助) or 手入力額。経費精算は含まない
+  id            String        @id @default(cuid())
+  userId        String
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  year          Int
+  month         Int
+  method        PayrollMethod
+  amount        Int           @default(0) // 報酬額(タスク報酬 + 食事補助) or 手入力額。経費精算は含まない
   // 確定時に凍結する内訳(未確定や、この列の追加前に確定したレコードは null)
   taskAmount    Int? // タスク報酬(遅延減額後)
   mealAmount    Int? // 厚生費: 食事補助
   expenseAmount Int? // 厚生費: 経費精算(承認月の給与に加算。報酬額・ランク実績には含めない)
-  note        String?
-  status      PayrollStatus @default(DRAFT)
-  confirmedAt DateTime?
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  bonusAmount   Int? // 特別支給: ルーレット当選額(報酬額・ランク実績には含めず支給時に加算)
+  note          String?
+  status        PayrollStatus @default(DRAFT)
+  confirmedAt   DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 
   @@unique([userId, year, month])
   @@index([year, month])
@@ -282,4 +284,28 @@ model Letter {
 
   @@index([recipientId, createdAt])
   @@index([createdAt])
+}
+
+/// 特別ルーレットの開催設定(id は lib/roulette.ts の ROULETTE.id)
+model RouletteCampaign {
+  id            String         @id
+  enabled       Boolean        @default(false)
+  jackpotUserId String? // 10万円の当選予定者(最初の抽選時にランダムで決定。画面には出さない)
+  updatedAt     DateTime       @updatedAt
+  spins         RouletteSpin[]
+}
+
+/// ルーレットの抽選記録(1人1回。1回目が最低賞のときだけ2回目あり)
+model RouletteSpin {
+  id         String           @id @default(cuid())
+  campaignId String
+  campaign   RouletteCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  spinNo     Int // 1 = 1回目 / 2 = 復活チャンス / 3 = 10万円の繰り上げ当選
+  amount     Int // 当選額(円)
+  createdAt  DateTime         @default(now())
+
+  @@unique([campaignId, userId, spinNo])
+  @@index([userId])
 }

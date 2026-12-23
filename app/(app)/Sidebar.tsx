@@ -15,6 +15,12 @@ const nav = [
   { href: "/benefits", label: "福利厚生", icon: "🎁" },
 ];
 
+const rouletteNav = {
+  href: "/christmas",
+  label: "クリスマス抽選",
+  icon: "🎄",
+};
+
 const adminNav = [
   { href: "/members", label: "メンバー管理", icon: "👤" },
   { href: "/audit", label: "監査", icon: "📋" },
@@ -24,14 +30,20 @@ const adminNav = [
 export function Sidebar({
   user,
   notifCount = 0,
+  showRoulette = false,
 }: {
   user: SessionUser;
   notifCount?: number;
+  showRoulette?: boolean;
 }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
 
-  const items = user.role === "ADMIN" ? [...nav, ...adminNav] : nav;
+  const items = [
+    ...nav,
+    ...(showRoulette ? [rouletteNav] : []),
+    ...(user.role === "ADMIN" ? adminNav : []),
+  ];
 
   const linkClass = (href: string) => {
     const active = pathname === href || pathname.startsWith(href + "/");

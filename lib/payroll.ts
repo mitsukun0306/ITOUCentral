@@ -16,6 +16,7 @@ import {
   mealAllowanceAmount,
   type RankKey,
 } from "@/lib/rank";
+import { ROULETTE } from "@/lib/roulette";
 import type { BenefitToggles } from "@/lib/benefits";
 import type {
   PayrollDeduction,
@@ -232,6 +233,23 @@ export async function expensesForMonth(
   return { items, total: items.reduce((s, x) => s + x.amount, 0) };
 }
 
+/**
+ * 指定月の給与に加算する特別支給(クリスマスルーレットの当選額)。
+ * 運で決まる額なので報酬額(ランク実績)には含めず、支給時に上乗せする。
+ */
+export async function rouletteBonusForMonth(
+  userId: string,
+  year: number,
+  month: number,
+): Promise<number> {
+  if (year !== ROULETTE.payoutYear || month !== ROULETTE.payoutMonth) return 0;
+  const agg = await prisma.rouletteSpin.aggregate({
+    where: { userId, campaignId: ROULETTE.id },
+    _sum: { amount: true },
+  });
+  return agg._sum.amount ?? 0;
+}
+
 /** 支給額の内訳 */
 export type PayoutBreakdown = {
   /** 報酬額(タスク報酬 + 食事補助、または手入力額)。ランク実績・年間明細の収入はこの額 */
@@ -242,9 +260,11 @@ export type PayoutBreakdown = {
   meal: number | null;
   /** 厚生費: 経費精算 */
   expense: number;
+  /** 特別支給(ルーレット当選額) */
+  bonus: number;
   /** 厚生費の合計(食事補助が不明な月は経費のみ) */
   welfare: number;
-  /** 支給額(天引き前)= 報酬額 + 経費精算 */
+  /** 支給額(天引き前)= 報酬額 + 経費精算 + 特別支給 */
   total: number;
   status: PayrollStatus | null;
   method: PayrollMethod;
@@ -256,7 +276,7 @@ function breakdown(
   return {
     ...p,
     welfare: (p.meal ?? 0) + p.expense,
-    total: p.amount + p.expense,
+    total: p.amount + p.expense + p.bonus,
   };
 }
 
@@ -285,11 +305,13 @@ export async function memberMonthlyPayout(
       task: known ? saved.taskAmount : null,
       meal: known ? (saved.mealAmount ?? 0) : null,
       expense: saved.expenseAmount ?? 0,
+      bonus: saved.bonusAmount ?? 0,
       status: "CONFIRMED",
       method,
     });
   }
   const { total: expense } = await expensesForMonth(userId, year, month);
+  const bonus = await rouletteBonusForMonth(userId, year, month);
   if (method === "MONTHLY_MANUAL") {
     const base = saved?.amount ?? 0;
     return breakdown({
@@ -297,6 +319,7 @@ export async function memberMonthlyPayout(
       task: base,
       meal: 0,
       expense,
+      bonus,
       status: saved?.status ?? null,
       method,
     });
@@ -308,6 +331,7 @@ export async function memberMonthlyPayout(
     task,
     meal,
     expense,
+    bonus,
     status: saved?.status ?? null,
     method,
   })
@@ -351,9 +375,10 @@ export type AnnualStatementMonth = {
   meal: number | null; // うち食事補助(内訳不明の月は null)
   gross: number; // 報酬額(天引き前。タスク報酬 + 食事補助)
   expense: number; // 経費精算(報酬額には含めず支給時に加算)
+  bonus: number; // 特別支給(ルーレット当選額。報酬額には含めず支給時に加算)
   withholding: number; // 天引きのうち源泉徴収税
   otherDeduction: number; // 源泉徴収税以外の天引き
-  net: number; // 差引支給額(報酬額 + 経費精算 − 天引き)
+  net: number; // 差引支給額(報酬額 + 経費精算 + 特別支給 − 天引き)
 };
 
 export type AnnualStatement = {
@@ -395,6 +420,7 @@ export async function annualStatement(
       meal: payout.meal,
       gross: payout.amount,
       expense: payout.expense,
+      bonus: payout.bonus,
       withholding,
       otherDeduction,
       net: netPay(payout.total, withholding + otherDeduction),
@@ -402,7 +428,7 @@ export async function annualStatement(
   }
 
   const sum = (
-    k: "task" | "meal" | "gross" | "expense" | "withholding" | "otherDeduction" | "net",
+    k: "task" | "meal" | "gross" | "expense" | "bonus" | "withholding" | "otherDeduction" | "net",
   ) => months.reduce((s, m) => s + (m[k] ?? 0), 0);
   return {
     year,
@@ -412,6 +438,7 @@ export async function annualStatement(
       meal: sum("meal"),
       gross: sum("gross"),
       expense: sum("expense"),
+      bonus: sum("bonus"),
       withholding: sum("withholding"),
       otherDeduction: sum("otherDeduction"),
       net: sum("net"),
@@ -423,7 +450,7 @@ export async function annualStatement(
       .filter(
         (m) =>
           m.status !== "CONFIRMED" &&
-          (m.gross !== 0 || m.expense !== 0 || m.withholding + m.otherDeduction !== 0),
+          (m.gross !== 0 || m.expense !== 0 || m.bonus !== 0 || m.withholding + m.otherDeduction !== 0),
       )
       .map((m) => m.month),
     breakdownUnknownMonths: months

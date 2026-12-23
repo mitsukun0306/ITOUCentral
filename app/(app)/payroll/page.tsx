@@ -1,4 +1,5 @@
 import { requireUser } from "@/lib/auth";
+import { settleJackpotIfNeeded } from "@/lib/roulette-campaign";
 import { prisma } from "@/lib/db";
 import {
   getSetting,
@@ -23,6 +24,7 @@ export default async function PayrollPage({
   searchParams: Promise<{ year?: string; month?: string }>;
 }) {
   const user = await requireUser();
+  await settleJackpotIfNeeded(); // 期間終了後のルーレット10万円の繰り上げ当選
   const params = await searchParams;
   const jstNow = jstYearMonth();
   const year = params.year ? Number(params.year) : jstNow.year;
@@ -66,6 +68,7 @@ export default async function PayrollPage({
           task: payout.task,
           meal: payout.meal,
           expense: payout.expense,
+          bonus: payout.bonus,
           reward: payout.amount,
           total: payout.total,
           status: saved?.status ?? null,
@@ -123,6 +126,7 @@ export default async function PayrollPage({
       task={payout.task}
       meal={payout.meal}
       expense={payout.expense}
+      bonus={payout.bonus}
       total={payout.total}
       status={payout.status}
       mealInfo={{

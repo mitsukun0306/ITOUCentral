@@ -8,7 +8,12 @@ import {
   computePayroll,
   expensesForMonth,
   mealAllowanceForMonth,
+  rouletteBonusForMonth,
 } from "@/lib/payroll";
+import {
+  rouletteConfirmBlock,
+  settleJackpotIfNeeded,
+} from "@/lib/roulette-campaign";
 import { logAudit } from "@/lib/audit";
 import { yen } from "@/lib/format";
 import type { PayrollMethod } from "@/lib/generated/prisma";
@@ -114,13 +119,18 @@ export async function setPayrollAmount(
   return { ok: true };
 }
 
-export async function confirmPayroll(id: string) {
+export async function confirmPayroll(id: string): Promise<{ error?: string }> {
   const admin = await requireAdmin();
   const rec = await prisma.payroll.findUnique({ where: { id } });
   if (!rec) throw new Error("記録が見つかりません");
 
+  // ルーレットの10万円の行き先が決まる前に対象月を確定すると、加算漏れになる
+  const blocked = await rouletteConfirmBlock(rec.year, rec.month);
+  if (blocked) return { error: blocked };
+  await settleJackpotIfNeeded();
+
   // 確定時に、タスクベース方式は最新のタスク報酬+食事補助を凍結する。
-  // 手入力方式は入力額をそのまま確定。経費精算はどちらも承認済み額を凍結する。
+  // 手入力方式は入力額をそのまま確定。経費精算と特別支給(ルーレット)はどちらの方式でも凍結する。
   let amount = rec.amount;
   let taskAmount = rec.amount;
   let mealAmount = 0;
@@ -145,6 +155,11 @@ export async function confirmPayroll(id: string) {
     rec.year,
     rec.month,
   );
+  const bonusAmount = await rouletteBonusForMonth(
+    rec.userId,
+    rec.year,
+    rec.month,
+  );
 
   await prisma.payroll.update({
     where: { id },
@@ -155,15 +170,17 @@ export async function confirmPayroll(id: string) {
       taskAmount,
       mealAmount,
       expenseAmount,
+      bonusAmount,
     },
   });
   await logAudit(
     admin,
     "給与を確定",
-    `${rec.year}年${rec.month}月 タスク報酬${yen(taskAmount)} 厚生費${yen(mealAmount + expenseAmount)}`,
+    `${rec.year}年${rec.month}月 タスク報酬${yen(taskAmount)} 厚生費${yen(mealAmount + expenseAmount)}${bonusAmount > 0 ? ` 特別支給${yen(bonusAmount)}` : ""}`,
   );
   revalidatePath("/payroll");
   revalidatePath("/dashboard");
+  return {};
 }
 
 export async function unconfirmPayroll(id: string) {
@@ -178,6 +195,7 @@ export async function unconfirmPayroll(id: string) {
       taskAmount: null,
       mealAmount: null,
       expenseAmount: null,
+      bonusAmount: null,
     },
   });
   await logAudit(
