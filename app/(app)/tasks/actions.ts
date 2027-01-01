@@ -36,7 +36,7 @@ const upsertSchema = z.object({
     .min(0)
     .default(0),
   dueDate: z.string().optional(),
-  // 支給月 "YYYY-MM"。空なら完了月に計上。
+  // 支給月 "YYYY-MM"。空なら、完了申請した日を締め日で区切って決まる月に計上。
   payoutMonth: z
     .string()
     .regex(/^\d{4}-\d{2}$/)

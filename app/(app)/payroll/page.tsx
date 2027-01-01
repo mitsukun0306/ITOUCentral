@@ -3,6 +3,7 @@ import { settleJackpotIfNeeded } from "@/lib/roulette-campaign";
 import { prisma } from "@/lib/db";
 import {
   getSetting,
+  getPaySchedule,
   computePayroll,
   memberMonthlyPayout,
   mealAllowanceForMonth,
@@ -15,6 +16,8 @@ import {
   sumDeductions,
 } from "@/lib/payroll";
 import { formatDate, jstYearMonth } from "@/lib/format";
+import { payMonthInfo } from "@/lib/pay-schedule";
+import { PayDates } from "@/components/PayDates";
 import { listPayoutChanges } from "@/lib/budget-adjust-data";
 import { PayoutChangeRequests } from "@/components/PayoutChangeRequests";
 import { AdminPayroll } from "./AdminPayroll";
@@ -32,6 +35,9 @@ export default async function PayrollPage({
   const year = params.year ? Number(params.year) : jstNow.year;
   const month = params.month ? Number(params.month) : jstNow.month;
   const setting = await getSetting();
+  const payDates = (
+    <PayDates year={year} month={month} info={payMonthInfo(await getPaySchedule(), { year, month })} />
+  );
   // 自分あての「支払いの変更のお願い」と返事の記録(管理者が担当者のタスクもあるので全員に出す)
   const requests = (
     <PayoutChangeRequests items={await listPayoutChanges(user.id)} />
@@ -87,6 +93,7 @@ export default async function PayrollPage({
     return (
       <div className="space-y-5">
         {requests}
+        {payDates}
       <AdminPayroll
         year={year}
         month={month}
@@ -130,6 +137,7 @@ export default async function PayrollPage({
   return (
     <div className="space-y-5">
       {requests}
+      {payDates}
     <MemberPayroll
       year={year}
       month={month}

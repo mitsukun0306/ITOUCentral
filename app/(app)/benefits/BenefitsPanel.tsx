@@ -94,6 +94,7 @@ export function BenefitsPanel({
   month,
   meals,
   mealInfo,
+  mealPayNote,
   allMeals,
 }: {
   isAdmin: boolean;
@@ -104,6 +105,7 @@ export function BenefitsPanel({
   month: number;
   meals: MealDTO[];
   mealInfo: MealAllowance;
+  mealPayNote: string | null;
   allMeals: AllMealDTO[];
 }) {
   const [showEvent, setShowEvent] = useState(false);
@@ -245,7 +247,7 @@ export function BenefitsPanel({
           <UnavailableNotice benefitKey="meal" />
         ) : (
         <>
-        <MealSummary year={year} month={month} info={mealInfo} />
+        <MealSummary year={year} month={month} info={mealInfo} payNote={mealPayNote} />
         <div className="grid gap-4 lg:grid-cols-3">
           <MealForm year={year} month={month} />
           <div className="lg:col-span-2">
@@ -311,10 +313,12 @@ function MealSummary({
   year,
   month,
   info,
+  payNote,
 }: {
   year: number;
   month: number;
   info: MealAllowance;
+  payNote: string | null;
 }) {
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-4">
@@ -328,7 +332,7 @@ function MealSummary({
         <Metric label="補助率" value={`${info.ratePermille / 10}%`} />
         <Metric label="月限度額" value={yen(info.limit)} />
         <div className="ml-auto text-right">
-          <p className="text-xs text-gray-500">今月の食事補助(報酬に加算)</p>
+          <p className="text-xs text-gray-500">この期間の食事補助(報酬に加算)</p>
           <p className="text-2xl font-bold text-brand">
             {yen(info.allowance)}
           </p>
@@ -344,7 +348,7 @@ function MealSummary({
         </div>
       </div>
       <p className="text-xs text-gray-400 mt-3">
-        管理者が承認した申請が月10日以上になると、承認済み申請の合計額 × 補助率(ランクに応じて60%〜70%、円未満切り捨て)が、ランクの月限度額を上限に報酬へ加算されます({year}年{month}月)。
+        管理者が承認した申請が月10日以上になると、承認済み申請の合計額 × 補助率(ランクに応じて60%〜70%、円未満切り捨て)が、ランクの月限度額を上限に報酬へ加算されます。{payNote ?? `(${year}年${month}月)`}
       </p>
     </div>
   );
@@ -633,7 +637,7 @@ function MealList({
   return (
     <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
       <div className="px-4 py-3 border-b border-gray-100">
-        <h3 className="font-semibold">今月の食事記録</h3>
+        <h3 className="font-semibold">この期間の食事記録</h3>
       </div>
       {meals.length === 0 ? (
         <p className="px-4 py-8 text-center text-sm text-gray-400">

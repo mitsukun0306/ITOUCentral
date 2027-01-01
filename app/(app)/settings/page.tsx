@@ -15,6 +15,12 @@ export default async function SettingsPage() {
       <SettingsForm
         companyName={setting.companyName}
         defaultPayrollMethod={setting.defaultPayrollMethod}
+        paySchedule={{
+          closingDay: setting.payrollClosingDay,
+          payDay: setting.payrollPayDay,
+          payNextMonth: setting.payrollPayNextMonth,
+          from: setting.payrollRuleFrom.toISOString(),
+        }}
         benefits={{
           retreat: setting.benefitRetreatEnabled,
           expense: setting.benefitExpenseEnabled,

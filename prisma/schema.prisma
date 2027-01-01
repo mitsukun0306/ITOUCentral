@@ -184,6 +184,14 @@ model Setting {
   benefitRetreatEnabled Boolean       @default(true)
   benefitExpenseEnabled Boolean       @default(true)
   benefitMealEnabled    Boolean       @default(true)
+  /// 給与の締め日(1〜28。0 = 月末)。この日までに終わった仕事を、次の支給日に払う
+  payrollClosingDay     Int           @default(0)
+  /// 給与の支給日(1〜28。0 = 月末)。銀行の休みに当たる月は前の営業日
+  payrollPayDay         Int           @default(25)
+  /// true = 締めた月の翌月に払う / false = 締めた月のうちに払う
+  payrollPayNextMonth   Boolean       @default(true)
+  /// 締め日・支給日のルールを使い始めた時刻(これより前の日付は「暦の月 = 支給月」のまま)
+  payrollRuleFrom       DateTime      @default(dbgenerated("'2026-12-31 15:00:00'::timestamp without time zone"))
   updatedAt             DateTime      @updatedAt
 }
 

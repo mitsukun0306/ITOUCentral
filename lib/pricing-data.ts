@@ -1,7 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/db";
-import { jstYearMonth } from "@/lib/format";
 import {
+  getPaySchedule,
   getSetting,
   memberMonthlyPayout,
   monthRange,
@@ -28,13 +28,15 @@ export async function loadPricingPicture(
   year: number,
   month: number,
 ): Promise<PricingPicture> {
-  const now = jstYearMonth();
+  const now = new Date();
+  const schedule = await getPaySchedule();
   const inMonth = (t: {
     payoutYear: number | null;
     payoutMonth: number | null;
     dueDate: Date | null;
+    submittedAt?: Date | null;
   }) => {
-    const m = expectedPayoutMonth(t, now);
+    const m = expectedPayoutMonth(t, now, schedule);
     return m.year === year && m.month === month;
   };
 

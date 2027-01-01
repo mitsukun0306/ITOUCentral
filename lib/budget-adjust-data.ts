@@ -1,8 +1,9 @@
 import "server-only";
 import { prisma } from "@/lib/db";
-import { formatDate, formatDateTime, jstYearMonth } from "@/lib/format";
+import { formatDate, formatDateTime } from "@/lib/format";
 import {
   computePayroll,
+  getPaySchedule,
   getSetting,
   memberMonthlyPayout,
   payoutSchedule,
@@ -10,6 +11,7 @@ import {
 } from "@/lib/payroll";
 import { describeChange } from "@/lib/payout-change";
 import { expectedPayoutMonth } from "@/lib/pricing";
+import { payDateOf } from "@/lib/pay-schedule";
 import { loadPricingPicture } from "@/lib/pricing-data";
 import { taskAmount } from "@/lib/reward";
 import {
@@ -32,6 +34,8 @@ export type DeferRow = {
   defer: boolean;
   /** 完了分だけ: 支払いの期限(受け取った日から60日目、"YYYY-MM-DD") */
   deadline: string | null;
+  /** 完了分だけ: 翌月に回したときの支給日("YYYY-MM-DD") */
+  deferPayDate: string | null;
   /** 回せない理由(回せるなら null) */
   blocked: string | null;
   /** すでに分割払いになっているか(pay はこの月に払う1回目の額) */
@@ -65,7 +69,8 @@ export async function loadBudgetDefer(
   year: number,
   month: number,
 ): Promise<BudgetDeferView> {
-  const now = jstYearMonth();
+  const now = new Date();
+  const schedule = await getPaySchedule();
   const to = nextMonth(year, month);
   const [budget, setting, members, unfinished, nextPicture, nextConfirmed] =
     await Promise.all([
@@ -116,13 +121,13 @@ export async function loadBudgetDefer(
   // 完了申請中のタスクも、分割していれば1回目の額だけを数える
   for (const t of unfinished) {
     if (t.status !== "REVIEW" || t.installments.length === 0) continue;
-    const base = expectedPayoutMonth(t, now);
+    const base = expectedPayoutMonth(t, now, schedule);
     payOf.set(t.id, payoutSchedule(taskPayable(t), base, t.installments)[0].amount);
     splitIds.add(t.id);
   }
 
   const inMonth = (t: Task) => {
-    const m = expectedPayoutMonth(t, now);
+    const m = expectedPayoutMonth(t, now, schedule);
     return m.year === year && m.month === month;
   };
   const time = (d: Date | null) => d?.getTime() ?? Infinity;
@@ -175,6 +180,7 @@ export async function loadBudgetDefer(
       assigneeId: t.assigneeId,
       assigneeName: t.assigneeId ? (nameOf.get(t.assigneeId) ?? null) : null,
       deadline,
+      deferPayDate: got ? payDateOf(schedule, to).date : null,
       blocked,
     };
   });

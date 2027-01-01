@@ -4,11 +4,13 @@ import { settleJackpotIfNeeded } from "@/lib/roulette-campaign";
 import { prisma } from "@/lib/db";
 import {
   getSetting,
+  getPaySchedule,
   computePayroll,
   memberMonthlyPayout,
   PAYROLL_METHOD_LABEL,
 } from "@/lib/payroll";
 import { yen, formatDate, jstYearMonth } from "@/lib/format";
+import { jpDay, payDateFor, payMonthInfo } from "@/lib/pay-schedule";
 import { StatusBadge } from "@/components/StatusBadge";
 import { RankBadge } from "@/components/RankBadge";
 
@@ -17,6 +19,10 @@ export default async function DashboardPage() {
   await settleJackpotIfNeeded(); // 期間終了後のルーレット10万円の繰り上げ当選
   const setting = await getSetting();
   const { year, month } = jstYearMonth();
+  const schedule = await getPaySchedule();
+  // 今月分の支給日と、いま終わった仕事が払われる日
+  const payInfo = payMonthInfo(schedule, { year, month });
+  const payDateIfDoneNow = payDateFor(schedule, new Date());
 
   const isAdmin = user.role === "ADMIN";
 
@@ -97,7 +103,10 @@ export default async function DashboardPage() {
               </p>
             </div>
             <div className="sm:text-right border-t border-white/20 pt-3 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
-              <p className="text-xs text-white/70">今月末支給額</p>
+              <p className="text-xs text-white/70">
+                {month}月分の支給額
+                {payInfo.applies && `(${jpDay(payInfo.payDate)}支給)`}
+              </p>
               <p className="text-xl md:text-2xl font-semibold mt-0.5">
                 {yen(thisMonthAmount)}
               </p>
@@ -111,6 +120,9 @@ export default async function DashboardPage() {
                   {thisMonthBonus > 0 && ` ・ 特別支給 ${yen(thisMonthBonus)}`}
                 </p>
               )}
+              <p className="text-[11px] text-white/70 mt-1">
+                今日終わった仕事は {jpDay(payDateIfDoneNow)} に支給({payInfo.label})
+              </p>
             </div>
           </div>
         </div>
@@ -126,7 +138,7 @@ export default async function DashboardPage() {
         <StatCard label="完了" value={done} accent="text-green-600" />
         {isAdmin && (
           <StatCard
-            label="今月の見込み総額"
+            label={`${month}月分の見込み総額${payInfo.applies ? `(${jpDay(payInfo.payDate)}支給)` : ""}`}
             value={yen(orgMonthlyTotal)}
             accent="text-brand"
           />

@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { jstYearMonth, toJstDateInput } from "@/lib/format";
+import { toJstDateInput } from "@/lib/format";
 import { taskAmount, type RewardTask } from "@/lib/reward";
 
 export {
@@ -17,6 +17,7 @@ import {
   type RankKey,
 } from "@/lib/rank";
 import { ROULETTE } from "@/lib/roulette";
+import { payrollMonthOf, payrollRanges, type PaySchedule } from "@/lib/pay-schedule";
 import type { BenefitToggles } from "@/lib/benefits";
 import type {
   PayrollDeduction,
@@ -48,7 +49,10 @@ export type MealAllowance = {
   allowance: number; // 実際に報酬へ加算される額
 };
 
-/** 指定月の食事補助額を算出(月10日以上で、申請合計 × ランクの補助率を限度額まで支給) */
+/**
+ * 指定した支給月の食事補助額を算出(締めの対象期間に10日以上で、申請合計 × ランクの補助率を限度額まで支給)。
+ * 月末締め・翌月払いなら、1月の食事は2月分の給与に入る。
+ */
 export async function mealAllowanceForMonth(
   userId: string,
   year: number,
@@ -56,11 +60,17 @@ export async function mealAllowanceForMonth(
 ): Promise<MealAllowance> {
   const rank = rankFor(await confirmedYearTotal(userId, year));
   const limit = MEAL_LIMIT[rank.key];
-  const [start, end] = monthRange(year, month);
-  const records = await prisma.mealRecord.findMany({
-    where: { userId, date: { gte: start, lt: end }, status: "APPROVED" },
-    select: { date: true, amount: true },
-  });
+  const ranges = payrollRanges(await getPaySchedule(), { year, month });
+  const records = ranges.length
+    ? await prisma.mealRecord.findMany({
+        where: {
+          userId,
+          status: "APPROVED",
+          OR: ranges.map(([gte, lt]) => ({ date: { gte, lt } })),
+        },
+        select: { date: true, amount: true },
+      })
+    : [];
   const dayset = new Set(records.map((r) => toJstDateInput(r.date)));
   const days = dayset.size;
   const total = records.reduce((s, r) => s + r.amount, 0);
@@ -188,16 +198,32 @@ export function payoutSchedule(
   return parts;
 }
 
-/** 完了タスクの、もとの支給月(支給月の指定、なければ完了月) */
-export function basePayoutMonth(task: {
-  payoutYear: number | null;
-  payoutMonth: number | null;
+/** 仕事を受け取った日: 完了申請した時刻。申請なしで完了にしたものは完了の時刻 */
+export function receivedAt(task: {
+  submittedAt?: Date | null;
   completedAt: Date | null;
-}): YearMonth {
+}): Date | null {
+  return task.submittedAt ?? task.completedAt;
+}
+
+/**
+ * 完了タスクの、もとの支給月。
+ * 支給月の指定があればその月。なければ、受け取った日を締め日で区切って決まる月
+ * (月末締め・翌月払いなら、1月に終わった仕事は2月分)。
+ */
+export function basePayoutMonth(
+  task: {
+    payoutYear: number | null;
+    payoutMonth: number | null;
+    submittedAt?: Date | null;
+    completedAt: Date | null;
+  },
+  schedule: PaySchedule,
+): YearMonth {
   if (task.payoutYear != null && task.payoutMonth != null) {
     return { year: task.payoutYear, month: task.payoutMonth };
   }
-  return jstYearMonth(task.completedAt ?? new Date());
+  return payrollMonthOf(schedule, receivedAt(task) ?? new Date());
 }
 
 /** 給与の1行: あるタスクの、その月に払う分 */
@@ -219,7 +245,8 @@ export async function computePayroll(
     return { amount: 0, tasks: [], lines: [] };
   }
 
-  const [start, end] = monthRange(year, month);
+  const schedule = await getPaySchedule();
+  const ranges = payrollRanges(schedule, { year, month });
   const found = await prisma.task.findMany({
     where: {
       assigneeId: userId,
@@ -227,8 +254,11 @@ export async function computePayroll(
       OR: [
         // 支給月が明示指定されたタスク
         { payoutYear: year, payoutMonth: month },
-        // 支給月未指定のタスクは完了月で計上
-        { payoutMonth: null, completedAt: { gte: start, lt: end } },
+        // 支給月未指定のタスクは、受け取った日(完了申請、なければ完了)を締め日で区切った月に計上
+        ...ranges.flatMap(([gte, lt]) => [
+          { payoutMonth: null, submittedAt: { gte, lt } },
+          { payoutMonth: null, submittedAt: null, completedAt: { gte, lt } },
+        ]),
         // 分割払いのタスク(この月に払う分があるかは下で判定)
         { installments: { some: {} } },
       ],
@@ -239,7 +269,7 @@ export async function computePayroll(
 
   const lines: PayrollLine[] = [];
   for (const { installments, ...task } of found) {
-    const parts = payoutSchedule(taskPayable(task), basePayoutMonth(task), installments);
+    const parts = payoutSchedule(taskPayable(task), basePayoutMonth(task, schedule), installments);
     for (const part of parts) {
       if (part.year === year && part.month === month) lines.push({ task, part });
     }
@@ -253,6 +283,17 @@ export async function getSetting() {
   const existing = await prisma.setting.findUnique({ where: { id: 1 } });
   if (existing) return existing;
   return prisma.setting.create({ data: { id: 1 } });
+}
+
+/** 給与の締め日と支給日のルール(設定画面で管理者が決める) */
+export async function getPaySchedule(): Promise<PaySchedule> {
+  const s = await getSetting();
+  return {
+    closingDay: s.payrollClosingDay,
+    payDay: s.payrollPayDay,
+    payNextMonth: s.payrollPayNextMonth,
+    from: s.payrollRuleFrom,
+  };
 }
 
 /** 福利厚生の各項目の提供状況(管理者が設定画面でオンオフ) */
@@ -275,7 +316,8 @@ export type MonthExpense = {
 };
 
 /**
- * 指定月の給与に加算する経費精算(厚生費)。承認日(JST)がその月の承認済み申請。
+ * 指定した支給月の給与に加算する経費精算(厚生費)。承認日が締めの対象期間に入る承認済み申請
+ * (月末締め・翌月払いなら、1月に承認した経費は2月分の給与に入る)。
  * 経費は立替金の精算なので報酬額(ランク実績・年間明細の収入)には含めず、支給時に上乗せする。
  */
 export async function expensesForMonth(
@@ -283,9 +325,14 @@ export async function expensesForMonth(
   year: number,
   month: number,
 ): Promise<{ items: MonthExpense[]; total: number }> {
-  const [start, end] = monthRange(year, month);
+  const ranges = payrollRanges(await getPaySchedule(), { year, month });
+  if (ranges.length === 0) return { items: [], total: 0 };
   const items = await prisma.expenseRequest.findMany({
-    where: { userId, status: "APPROVED", decidedAt: { gte: start, lt: end } },
+    where: {
+      userId,
+      status: "APPROVED",
+      OR: ranges.map(([gte, lt]) => ({ decidedAt: { gte, lt } })),
+    },
     orderBy: { decidedAt: "asc" },
     select: {
       id: true,

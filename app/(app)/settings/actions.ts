@@ -5,6 +5,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
+import { scheduleError, scheduleLabel } from "@/lib/pay-schedule";
 
 const schema = z.object({
   companyName: z.string().min(1, "組織名は必須です"),
@@ -16,6 +17,9 @@ const schema = z.object({
   benefitRetreatEnabled: z.boolean(),
   benefitExpenseEnabled: z.boolean(),
   benefitMealEnabled: z.boolean(),
+  payrollClosingDay: z.coerce.number().int().min(0).max(28),
+  payrollPayDay: z.coerce.number().int().min(0).max(28),
+  payrollPayNextMonth: z.boolean(),
 });
 
 export type SettingState = { error?: string; ok?: boolean };
@@ -34,10 +38,19 @@ export async function updateSetting(
     benefitRetreatEnabled: formData.get("benefitRetreatEnabled") === "on",
     benefitExpenseEnabled: formData.get("benefitExpenseEnabled") === "on",
     benefitMealEnabled: formData.get("benefitMealEnabled") === "on",
+    payrollClosingDay: formData.get("payrollClosingDay"),
+    payrollPayDay: formData.get("payrollPayDay"),
+    payrollPayNextMonth: formData.get("payrollPayNextMonth") === "next",
   });
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "入力エラー" };
   }
+  const payError = scheduleError({
+    closingDay: parsed.data.payrollClosingDay,
+    payDay: parsed.data.payrollPayDay,
+    payNextMonth: parsed.data.payrollPayNextMonth,
+  });
+  if (payError) return { error: payError };
 
   await prisma.setting.upsert({
     where: { id: 1 },
@@ -53,11 +66,16 @@ export async function updateSetting(
   await logAudit(
     user,
     "設定を変更",
-    `${d.companyName} / 福利厚生オフ: ${off.length ? off.join("・") : "なし"}`,
+    `${d.companyName} / 福利厚生オフ: ${off.length ? off.join("・") : "なし"} / 給与: ${scheduleLabel({
+      closingDay: d.payrollClosingDay,
+      payDay: d.payrollPayDay,
+      payNextMonth: d.payrollPayNextMonth,
+    })}`,
   );
   revalidatePath("/settings");
   revalidatePath("/benefits");
   revalidatePath("/dashboard");
   revalidatePath("/payroll");
+  revalidatePath("/pricing");
   return { ok: true };
 }
