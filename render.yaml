@@ -38,3 +38,10 @@ services:
         sync: false
       - key: ADMIN_NAME
         sync: false
+      # 料金提案AI(任意)。未設定でも予算の手入力と「計算だけの案」は使えます。
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: YORISOI_FUNDS_URL
+        sync: false
+      - key: YORISOI_FUNDS_TOKEN
+        sync: false

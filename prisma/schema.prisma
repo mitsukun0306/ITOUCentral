@@ -309,3 +309,39 @@ model RouletteSpin {
   @@unique([campaignId, userId, spinNo])
   @@index([userId])
 }
+
+/// 開発部の予算の出どころ
+enum BudgetSource {
+  MANUAL // 管理者が手入力
+  YORISOI // Yorisoi(家計アプリ)から取得した「生活費を引いた月の余り」
+}
+
+/// 開発部の月次予算(報酬に使える上限額)。Yorisoi からは金額だけを受け取り、収入や明細は持たない
+model MonthlyBudget {
+  id        String       @id @default(cuid())
+  year      Int
+  month     Int
+  amount    Int // 予算額(円)
+  source    BudgetSource @default(MANUAL)
+  note      String? // 補足(取得元の対象期間など)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@unique([year, month])
+}
+
+/// AI によるタスク料金の提案(月ごとに最新の1件を表示。反映は管理者がタスクごとに行う)
+model PricingProposal {
+  id          String   @id @default(cuid())
+  year        Int
+  month       Int
+  budget      Int // 提案時点の予算額
+  committed   Int // 提案時点で支払いが決まっていた額
+  engine      String // 提案を作った仕組み("ai:<モデル名>" または "rule")
+  summary     String // 全体の考え方
+  items       Json // [{ taskId, title, before, amount, reason }]
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@index([year, month, createdAt])
+}
