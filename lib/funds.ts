@@ -4,7 +4,7 @@ import { z } from "zod";
 /**
  * 開発部の予算の元になる金額を Yorisoi(家計アプリ)から受け取る。
  *
- * 受け取るのは「開発部に回せるお金」(今の期間の 収入 − 固定費 − 生活費の予想)の金額だけ。収入・支出の明細や口座の情報は受け取らない。
+ * 受け取るのは「開発部に回せるお金」(Yorisoi の「期間の終わりまでに使える残り」 − これからの生活費の予想)の金額だけ。収入・支出の明細や口座の情報は受け取らない。
  * 取得先を差し替えられるよう、URL と合言葉は環境変数で決める:
  *   YORISOI_FUNDS_URL   … 金額を返す URL(GET)
  *   YORISOI_FUNDS_TOKEN … その URL 専用の合言葉(Authorization: Bearer で送る)
@@ -72,10 +72,10 @@ export async function fetchYorisoiFunds(): Promise<FundsResult> {
       error: `Yorisoi ではまだ計算できません${d.reason ? `(${d.reason})` : ""}。`,
     };
   }
-  // マイナス(固定費と生活費の予想が収入を上回る)のときは、開発部に回せるお金は 0 円として扱う
+  // マイナス(これからの生活費の予想が、使える残りを上回る)のときは、開発部に回せるお金は 0 円として扱う
   const amount = Math.max(0, d.amount);
   const period = d.from && d.to ? `対象期間 ${d.from}〜${d.to}` : null;
-  const deficit = d.amount < 0 ? "固定費と生活費の予想が収入を上回るため 0 円" : null;
+  const deficit = d.amount < 0 ? "生活費の予想が使える残りを上回るため 0 円" : null;
   return {
     ok: true,
     amount,
