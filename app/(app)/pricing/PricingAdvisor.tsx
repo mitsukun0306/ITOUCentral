@@ -171,7 +171,7 @@ export function PricingAdvisor({
             {monthFields}
             <p className="text-sm font-medium">Yorisoi から取得</p>
             <p className="text-xs text-gray-500">
-              直前に終わった期間の「収入 − 固定費 − 生活費」(月の余り)の金額だけを受け取ります。収入や明細は受け取りません。
+              今の期間の「収入 − 固定費 − 生活費の予想」の金額だけを受け取ります。前の期間の赤字や黒字は持ち越しません。収入や明細は受け取りません。
             </p>
             <button
               type="submit"

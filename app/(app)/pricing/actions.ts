@@ -69,7 +69,7 @@ export async function saveBudget(
   return { ok: "予算を保存しました" };
 }
 
-/** Yorisoi から「生活費を引いた月の余り」を取得して、その月の予算にする */
+/** Yorisoi から「開発部に回せるお金」(収入 − 固定費 − 生活費の予想)を取得して、その月の予算にする */
 export async function importBudgetFromYorisoi(
   _prev: PricingState,
   formData: FormData,
@@ -95,9 +95,9 @@ export async function importBudgetFromYorisoi(
   await logAudit(admin, "予算を設定", `${year}年${month}月(Yorisoi から取得)`);
   refresh();
   if (funds.deficit) {
-    // 0 円は「取得に成功した金額」ではなく、赤字を 0 円に置き換えた結果。理由と確かめ方を伝える
+    // 0 円は「取得に成功した金額」ではなく、マイナスを 0 円に置き換えた結果。理由と確かめ方を伝える
     return {
-      ok: "Yorisoi の記録では、対象の期間は支出が収入を上回っている(赤字)ため、予算は 0 円になりました。内訳は Yorisoi の「お金」タブの「開発部に回せるお金」で確認できます。",
+      ok: "Yorisoi の計算では、今の期間は固定費と生活費の予想が収入を上回るため、予算は 0 円になりました。内訳の確認と、生活費の予想の変更は、Yorisoi の「お金」タブの「開発部に回せるお金」でできます。",
     };
   }
   return { ok: `Yorisoi から取得しました(${yen(amount)})` };
