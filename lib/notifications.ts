@@ -5,6 +5,7 @@ import { PROCEDURE_LABEL } from "@/lib/letters";
 export type NotificationKind =
   | "LETTER_PROCEDURE" // おてがみ: 事務手続き(未完了)
   | "LETTER_MESSAGE" // おてがみ: メッセージ(未読)
+  | "PAYOUT_CHANGE_REQUEST" // 支払いの変更(先送り・分割)のお願い(本人の返事待ち)
   | "COMPLETION_REQUEST" // タスク完了申請(管理者向け)
   | "ATTENDANCE_EDIT_REQUEST" // 勤怠変更申請(管理者向け)
   | "EXPENSE_REQUEST" // 経費申請(管理者向け)
@@ -78,6 +79,24 @@ export async function getNotifications(
         },
       }));
   list.push(...letterItems(true), ...letterItems(false));
+
+  // --- 共通: 自分あての支払いの変更のお願い(返事待ち) ---
+  const payoutChanges = await prisma.payoutChangeRequest.findMany({
+    where: { userId: user.id, status: "PENDING" },
+    include: { task: { select: { title: true } } },
+    orderBy: { createdAt: "asc" },
+  });
+  for (const r of payoutChanges) {
+    list.push({
+      id: `payout-change-${r.id}`,
+      kind: "PAYOUT_CHANGE_REQUEST",
+      title: r.kind === "SPLIT" ? "分割払いのお願い" : "支払いの先送りのお願い",
+      detail: r.task.title,
+      href: "/payroll",
+      linkLabel: "給与を開いて返事する",
+      dueDate: null,
+    });
+  }
 
   // --- 管理者: タスク完了申請 ---
   if (isAdmin) {

@@ -15,6 +15,8 @@ import {
   sumDeductions,
 } from "@/lib/payroll";
 import { formatDate, jstYearMonth } from "@/lib/format";
+import { listPayoutChanges } from "@/lib/budget-adjust-data";
+import { PayoutChangeRequests } from "@/components/PayoutChangeRequests";
 import { AdminPayroll } from "./AdminPayroll";
 import { MemberPayroll } from "./MemberPayroll";
 
@@ -30,6 +32,10 @@ export default async function PayrollPage({
   const year = params.year ? Number(params.year) : jstNow.year;
   const month = params.month ? Number(params.month) : jstNow.month;
   const setting = await getSetting();
+  // 自分あての「支払いの変更のお願い」と返事の記録(管理者が担当者のタスクもあるので全員に出す)
+  const requests = (
+    <PayoutChangeRequests items={await listPayoutChanges(user.id)} />
+  );
 
   if (user.role === "ADMIN") {
     const members = await prisma.user.findMany({
@@ -79,6 +85,8 @@ export default async function PayrollPage({
     );
 
     return (
+      <div className="space-y-5">
+        {requests}
       <AdminPayroll
         year={year}
         month={month}
@@ -96,6 +104,7 @@ export default async function PayrollPage({
           note: d.note,
         }))}
       />
+      </div>
     );
   }
 
@@ -111,7 +120,7 @@ export default async function PayrollPage({
     month,
     setting.defaultPayrollMethod,
   );
-  const { tasks } = await computePayroll(user.id, year, month, method);
+  const { lines } = await computePayroll(user.id, year, month, method);
   const deductions = await deductionsForMonth(user.id, year, month);
   const [mealInfo, expenses] = await Promise.all([
     mealAllowanceForMonth(user.id, year, month),
@@ -119,6 +128,8 @@ export default async function PayrollPage({
   ]);
 
   return (
+    <div className="space-y-5">
+      {requests}
     <MemberPayroll
       year={year}
       month={month}
@@ -154,19 +165,25 @@ export default async function PayrollPage({
         amount: d.amount,
         note: d.note,
       }))}
-      tasks={tasks.map((t) => {
+      tasks={lines.map(({ task: t, part }) => {
         const late = lateInfo(t);
         const base = taskAmount(t);
         return {
-          id: t.id,
+          id: `${t.id}-${part.index}`,
           title: t.title,
           rewardLabel: TASK_REWARD_LABEL[t.rewardType],
           detail: taskAmountDetail(t),
           base,
-          payable: Math.floor(base * late.mult),
+          payable: part.amount,
           penaltyLabel: late.label,
+          // 分割払い: 全体の額と、何回目か
+          split:
+            part.count > 1
+              ? { index: part.index, count: part.count, whole: Math.floor(base * late.mult) }
+              : null,
         };
       })}
     />
+    </div>
   );
 }

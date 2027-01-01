@@ -5,6 +5,7 @@ import {
   getSetting,
   memberMonthlyPayout,
   monthRange,
+  payoutSchedule,
   taskAmount,
   taskPayable,
 } from "@/lib/payroll";
@@ -43,6 +44,7 @@ export async function loadPricingPicture(
     prisma.user.findMany({ where: { active: true }, select: { id: true } }),
     prisma.task.findMany({
       where: { status: { in: ["TODO", "IN_PROGRESS", "REVIEW"] } },
+      include: { installments: true },
       orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
     }),
     prisma.task.findMany({
@@ -66,7 +68,12 @@ export async function loadPricingPicture(
   // 完了申請中のタスクは、承認されればこの額を払うことになる
   const review = unfinished
     .filter((t) => t.status === "REVIEW" && inMonth(t))
-    .reduce((s, t) => s + taskPayable(t), 0);
+    // 分割払いなら、この月に払う1回目の額だけ
+    .reduce(
+      (s, t) =>
+        s + payoutSchedule(taskPayable(t), { year, month }, t.installments)[0].amount,
+      0,
+    );
 
   const openTasks = unfinished
     .filter((t) => t.status !== "REVIEW" && inMonth(t))

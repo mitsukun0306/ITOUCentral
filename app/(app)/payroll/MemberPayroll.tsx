@@ -12,6 +12,7 @@ type TaskRow = {
   base: number; // 減額前
   payable: number; // 減額後(実支給)
   penaltyLabel: string | null;
+  split: { index: number; count: number; whole: number } | null; // 分割払いのとき
 };
 
 type ExpenseRow = {
@@ -164,6 +165,11 @@ export function MemberPayroll({
                       <span className="block text-[11px] text-gray-400 mt-0.5">
                         {t.rewardLabel}: {t.detail}
                       </span>
+                      {t.split && (
+                        <span className="block text-[11px] text-amber-700 mt-0.5">
+                          分割払い {t.split.index}/{t.split.count}回目(全体 {yen(t.split.whole)} のうち今月分)
+                        </span>
+                      )}
                       {t.penaltyLabel && (
                         <span className="block text-[11px] text-red-600 mt-0.5">
                           遅延減額: {t.penaltyLabel}
@@ -171,7 +177,9 @@ export function MemberPayroll({
                       )}
                     </td>
                     <td className="px-4 py-2 text-right font-medium whitespace-nowrap">
-                      {t.penaltyLabel ? (
+                      {t.split ? (
+                        yen(t.payable)
+                      ) : t.penaltyLabel ? (
                         <>
                           <span className="text-gray-400 line-through mr-2 font-normal">
                             {yen(t.base)}

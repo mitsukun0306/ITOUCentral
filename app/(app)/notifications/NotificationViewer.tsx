@@ -27,6 +27,12 @@ const KIND_STYLE: Record<
     icon: "💌",
     ring: "border-sky-200",
   },
+  PAYOUT_CHANGE_REQUEST: {
+    badge: "bg-amber-100 text-amber-700",
+    label: "支払いの変更",
+    icon: "💴",
+    ring: "border-amber-200",
+  },
   COMPLETION_REQUEST: {
     badge: "bg-blue-100 text-blue-700",
     label: "完了申請",
