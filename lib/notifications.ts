@@ -6,6 +6,7 @@ export type NotificationKind =
   | "LETTER_PROCEDURE" // おてがみ: 事務手続き(未完了)
   | "LETTER_MESSAGE" // おてがみ: メッセージ(未読)
   | "PAYOUT_CHANGE_REQUEST" // 支払いの変更(先送り・分割)のお願い(本人の返事待ち)
+  | "TASK_DECLINED" // タスクの依頼が拒否され、担当者がいないまま(管理者向け)
   | "ADVANCE_REQUEST" // 前払いの申請(管理者向け。振り込み待ち)
   | "COMPLETION_REQUEST" // タスク完了申請(管理者向け)
   | "ATTENDANCE_EDIT_REQUEST" // 勤怠変更申請(管理者向け)
@@ -114,6 +115,26 @@ export async function getNotifications(
         detail: `${t.title}(申請者: ${t.assignee?.name ?? "未割当"})`,
         href: "/tasks",
         linkLabel: "タスクを開く",
+        dueDate: t.dueDate ? t.dueDate.toISOString() : null,
+      });
+      seen.add(t.id);
+    }
+
+    // --- 管理者: 依頼が拒否され、まだ次の担当者が決まっていないタスク ---
+    const declined = await prisma.task.findMany({
+      where: { assigneeId: null, status: "TODO", declines: { some: {} } },
+      include: { declines: { orderBy: { createdAt: "desc" }, take: 1 } },
+      orderBy: { updatedAt: "asc" },
+    });
+    for (const t of declined) {
+      const d = t.declines[0];
+      list.push({
+        id: `declined-${t.id}`,
+        kind: "TASK_DECLINED",
+        title: "タスクの依頼が拒否されました",
+        detail: `${t.title}(${d.userName} さん${d.reason ? ` / 理由: ${d.reason}` : ""})`,
+        href: "/tasks",
+        linkLabel: "タスクを開いて担当者を決める",
         dueDate: t.dueDate ? t.dueDate.toISOString() : null,
       });
       seen.add(t.id);
