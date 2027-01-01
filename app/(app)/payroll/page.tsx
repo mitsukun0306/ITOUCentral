@@ -20,6 +20,15 @@ import { payMonthInfo } from "@/lib/pay-schedule";
 import { PayDates } from "@/components/PayDates";
 import { listPayoutChanges } from "@/lib/budget-adjust-data";
 import { PayoutChangeRequests } from "@/components/PayoutChangeRequests";
+import { AdvancePanel } from "@/components/AdvancePanel";
+import { AdminAdvances } from "@/components/AdminAdvances";
+import {
+  advanceOffers,
+  listAdvancesForAdmin,
+  listMyAdvances,
+  outstandingAdvance,
+} from "@/lib/advance-data";
+import { todayJst } from "@/lib/advance";
 import { AdminPayroll } from "./AdminPayroll";
 import { MemberPayroll } from "./MemberPayroll";
 
@@ -90,9 +99,16 @@ export default async function PayrollPage({
       }),
     );
 
+    const advances = await listAdvancesForAdmin();
+
     return (
       <div className="space-y-5">
         {requests}
+        <AdminAdvances
+          waiting={advances.waiting}
+          recent={advances.recent}
+          feeEnabled={setting.advanceFeeEnabled}
+        />
         {payDates}
       <AdminPayroll
         year={year}
@@ -134,9 +150,21 @@ export default async function PayrollPage({
     expensesForMonth(user.id, year, month),
   ]);
 
+  const [offers, outstanding, myAdvances] = await Promise.all([
+    advanceOffers(user.id),
+    outstandingAdvance(user.id, todayJst()),
+    listMyAdvances(user.id),
+  ]);
+
   return (
     <div className="space-y-5">
       {requests}
+      <AdvancePanel
+        offers={offers}
+        outstanding={outstanding}
+        feeEnabled={setting.advanceFeeEnabled}
+        items={myAdvances}
+      />
       {payDates}
     <MemberPayroll
       year={year}

@@ -237,6 +237,17 @@ async function lockedMessage(userId: string, year: number, month: number) {
     : null;
 }
 
+/** 前払いの精算として自動で作った天引きは、本人が承諾した内容なので手では変えられない */
+async function advanceLinkedMessage(deductionId: string) {
+  const linked = await prisma.advanceRequest.findUnique({
+    where: { deductionId },
+    select: { id: true },
+  });
+  return linked
+    ? "この天引きは本人が承諾した前払いの精算です。変える場合は、下の「前払い」の欄で振り込みの記録を取り消してください"
+    : null;
+}
+
 /** 天引きの追加・編集(id があれば編集) */
 export async function saveDeduction(
   _prev: DeductionState,
@@ -276,6 +287,8 @@ export async function saveDeduction(
       before.month,
     );
     if (lockedBefore) return { error: lockedBefore };
+    const linked = await advanceLinkedMessage(id);
+    if (linked) return { error: linked };
     await prisma.payrollDeduction.update({
       where: { id },
       data: { userId, year, month, label, amount, note: note ?? null },
@@ -317,6 +330,8 @@ export async function deleteDeduction(id: string): Promise<DeductionState> {
   if (!rec) return { error: "天引きが見つかりません" };
   const locked = await lockedMessage(rec.userId, rec.year, rec.month);
   if (locked) return { error: locked };
+  const linked = await advanceLinkedMessage(id);
+  if (linked) return { error: linked };
   await prisma.payrollDeduction.delete({ where: { id } });
   await logAudit(
     admin,

@@ -21,6 +21,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 - 料金提案AI は `lib/pricing.ts`(純粋関数・AI の出力の検証)/ `lib/pricing-ai.ts`(Claude 呼び出し)/ `lib/funds.ts`(Yorisoi から金額だけ取得)。AI の金額は必ず `normalizeProposal` を通す。
 - 予算に合わせた自動調整は `lib/budget-adjust.ts`(純粋関数)/ `lib/budget-adjust-data.ts`。報酬の金額は変えず、先送り(支給月 `payoutYear/Month` を後ろへ)か分割(`TaskInstallment` = 2回目以降)で対応する。担当者がいるタスクは `PayoutChangeRequest` で本人が承諾した分だけ反映(`lib/payout-change.ts`)。月ごとの支払額は `computePayroll` の `lines`(`payoutSchedule`)を使う。
 - 給与の締め日と支給日は `lib/pay-schedule.ts`(純粋関数)/ `lib/jp-holidays.ts`(祝日・銀行の営業日)。設定は `Setting.payroll*`(既定: 月末締め・翌月25日払い、休日は前の営業日)。「◯月分」= 支給月(その月の支給日に払う給与)。支給月の指定がないタスク・食事補助・経費精算は、受け取った日(完了申請、なければ完了)/ 食事の日 / 承認日を `payrollMonthOf` / `payrollRanges` で支給月に割り当てる。暦の月で直接数えない。`payrollRuleFrom`(2027-01-01 JST)より前の日付は従来どおり「暦の月 = 支給月」。
+- 報酬の前払いは `lib/advance.ts`(純粋関数: 手数料・上限・承諾の文面)/ `lib/advance-data.ts` / `app/(app)/payroll/advance-actions.ts`。本人が条件を承諾して申請(`AdvanceRequest`)→ 管理者が振り込みを記録したときだけ天引き(`PayrollDeduction`、項目名「前払いの精算」)を作る。上限は終わった仕事のその月の報酬。手数料は `Setting.advanceFeeEnabled`(既定オフ)がオンのときだけで、支給日まで5日以内は無料、それより前は利息制限法の上限の年率の日割り。**これを超える率や別名目の費用を足す変更はしない**(契約や本人の承諾があっても無効で、刑事罰の対象にもなりうる)。
 - 金額は整数(円)で保持。表示は `lib/format.ts` の `yen()`。
 - 認証必須ページは `app/(app)/` 配下(レイアウトで未ログインをリダイレクト)。
 

@@ -32,7 +32,9 @@ export function SettingsForm({
   defaultPayrollMethod,
   benefits,
   paySchedule,
+  advanceFeeEnabled,
 }: {
+  advanceFeeEnabled: boolean;
   companyName: string;
   defaultPayrollMethod: PayrollMethod;
   benefits: BenefitToggles;
@@ -102,6 +104,34 @@ export function SettingsForm({
         onPayDay={setPayDay}
         onPayNextMonth={setPayNextMonth}
       />
+
+      <div>
+        <span className="block text-sm font-medium mb-1">報酬の前払いの手数料</span>
+        <span className="block text-xs text-gray-500 mb-2">
+          メンバーは、終わった仕事の報酬を支給日より前に受け取る申請ができます(給与画面)。受け取った額は、本人が承諾した場合だけ給与から天引きします。
+        </span>
+        <label className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 p-3 cursor-pointer hover:bg-gray-50">
+          <span>
+            <span className="block text-sm font-medium">手数料を取る(法律の上限まで)</span>
+            <span className="block text-xs text-gray-500 mt-0.5">
+              支給日まで5日以内は無料。それより前は、利息制限法の上限の年率(未精算の合計が10万円未満は年20%、100万円未満は年18%、それ以上は年15%)を支給日までの日数で日割りした額です(例: 1万円を30日前に前払いで164円)。これより高い率や、別名目の費用は設定できません。
+            </span>
+            <span className="block text-xs text-amber-700 mt-1">
+              手数料を取って前払いを繰り返すと、上限の範囲内でも貸金業の登録が必要と判断されるおそれがあります。オンにする前に、弁護士などの専門家に確認してください。オフのあいだは手数料 0円 で前払いだけ使えます。
+            </span>
+          </span>
+          <span className="relative inline-flex shrink-0 items-center">
+            <input
+              type="checkbox"
+              name="advanceFeeEnabled"
+              defaultChecked={advanceFeeEnabled}
+              className="peer sr-only"
+            />
+            <span className="h-6 w-11 rounded-full bg-gray-300 transition-colors peer-checked:bg-brand peer-focus-visible:ring-2 peer-focus-visible:ring-brand/40" />
+            <span className="absolute left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5" />
+          </span>
+        </label>
+      </div>
 
       <div>
         <span className="block text-sm font-medium mb-1">福利厚生の提供</span>

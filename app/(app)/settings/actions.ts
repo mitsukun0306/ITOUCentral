@@ -20,6 +20,7 @@ const schema = z.object({
   payrollClosingDay: z.coerce.number().int().min(0).max(28),
   payrollPayDay: z.coerce.number().int().min(0).max(28),
   payrollPayNextMonth: z.boolean(),
+  advanceFeeEnabled: z.boolean(),
 });
 
 export type SettingState = { error?: string; ok?: boolean };
@@ -41,6 +42,7 @@ export async function updateSetting(
     payrollClosingDay: formData.get("payrollClosingDay"),
     payrollPayDay: formData.get("payrollPayDay"),
     payrollPayNextMonth: formData.get("payrollPayNextMonth") === "next",
+    advanceFeeEnabled: formData.get("advanceFeeEnabled") === "on",
   });
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "入力エラー" };
@@ -70,7 +72,7 @@ export async function updateSetting(
       closingDay: d.payrollClosingDay,
       payDay: d.payrollPayDay,
       payNextMonth: d.payrollPayNextMonth,
-    })}`,
+    })} / 前払いの手数料: ${d.advanceFeeEnabled ? "オン(法律の上限)" : "オフ"}`,
   );
   revalidatePath("/settings");
   revalidatePath("/benefits");

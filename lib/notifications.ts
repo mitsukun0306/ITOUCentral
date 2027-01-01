@@ -6,6 +6,7 @@ export type NotificationKind =
   | "LETTER_PROCEDURE" // おてがみ: 事務手続き(未完了)
   | "LETTER_MESSAGE" // おてがみ: メッセージ(未読)
   | "PAYOUT_CHANGE_REQUEST" // 支払いの変更(先送り・分割)のお願い(本人の返事待ち)
+  | "ADVANCE_REQUEST" // 前払いの申請(管理者向け。振り込み待ち)
   | "COMPLETION_REQUEST" // タスク完了申請(管理者向け)
   | "ATTENDANCE_EDIT_REQUEST" // 勤怠変更申請(管理者向け)
   | "EXPENSE_REQUEST" // 経費申請(管理者向け)
@@ -116,6 +117,24 @@ export async function getNotifications(
         dueDate: t.dueDate ? t.dueDate.toISOString() : null,
       });
       seen.add(t.id);
+    }
+
+    // --- 管理者: 前払いの申請(振り込み待ち) ---
+    const advances = await prisma.advanceRequest.findMany({
+      where: { status: "REQUESTED" },
+      include: { user: { select: { name: true } } },
+      orderBy: { createdAt: "asc" },
+    });
+    for (const a of advances) {
+      list.push({
+        id: `advance-${a.id}`,
+        kind: "ADVANCE_REQUEST",
+        title: "前払いの申請",
+        detail: `${a.user.name} / ${a.year}年${a.month}月分から ¥${a.amount.toLocaleString("ja-JP")}`,
+        href: "/payroll",
+        linkLabel: "給与を開く",
+        dueDate: null,
+      });
     }
 
     // --- 管理者: 勤怠変更申請 ---
