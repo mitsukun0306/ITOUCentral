@@ -5,8 +5,10 @@ import Link from "next/link";
 import { formatDate, formatDateTime } from "@/lib/format";
 import type { AppNotification, NotificationKind } from "@/lib/notifications";
 import { SignaturePad } from "./SignaturePad";
+import { parseConsent } from "@/lib/letters";
 import {
   completeProcedure,
+  declineConsent,
   markLetterRead,
   type LetterFormState,
 } from "./actions";
@@ -175,6 +177,206 @@ function NextButton({ onClick }: { onClick: () => void }) {
 
 /** 管理者から届いたおてがみの本文と操作(既読 / 手続きの同意・署名) */
 function LetterBody({
+  n,
+  onSkip,
+}: {
+  n: AppNotification;
+  onSkip?: () => void;
+}) {
+  const letter = n.letter!;
+  if (letter.isConsent) return <ConsentBody n={n} onSkip={onSkip} />;
+  return <PlainLetterBody n={n} onSkip={onSkip} />;
+}
+
+/** 同意書: 項目ごとの同意 + 本名の署名 + パスワード再入力(本人確認)。同意しない選択もできる */
+function ConsentBody({
+  n,
+  onSkip,
+}: {
+  n: AppNotification;
+  onSkip?: () => void;
+}) {
+  const letter = n.letter!;
+  const doc = parseConsent(letter.body);
+  const [state, formAction, submitting] = useActionState<
+    LetterFormState,
+    FormData
+  >(completeProcedure, {});
+  const [declineState, declineAction, declining] = useActionState<
+    LetterFormState,
+    FormData
+  >(declineConsent, {});
+  // 送信後に入力が消えないよう制御コンポーネントにする
+  const [checked, setChecked] = useState<boolean[]>(() => doc.items.map(() => false));
+  const [agree, setAgree] = useState(false);
+  const [signedName, setSignedName] = useState("");
+  const [password, setPassword] = useState("");
+  const [signature, setSignature] = useState("");
+  const [reason, setReason] = useState("");
+  const [showDecline, setShowDecline] = useState(false);
+  const agreedCount = checked.filter(Boolean).length;
+  const allChecked = agreedCount === doc.items.length;
+  const ready =
+    allChecked && agree && signedName.trim() && password && signature && letter.legalNameRegistered;
+
+  return (
+    <div className="mt-4 space-y-4">
+      <p className="text-xs text-gray-400">
+        {formatDateTime(letter.createdAt)} 受信
+        {letter.procedureLabel && ` ・ ${letter.procedureLabel}`}
+      </p>
+      {doc.preamble && (
+        <div className="whitespace-pre-wrap text-sm text-gray-800 bg-gray-50 rounded-lg border border-gray-100 p-4">
+          {doc.preamble}
+        </div>
+      )}
+
+      <form action={formAction} className="space-y-4">
+        <input type="hidden" name="id" value={letter.id} />
+        <input type="hidden" name="signature" value={signature} />
+        <ol className="space-y-3">
+          {doc.items.map((item, i) => (
+            <li
+              key={i}
+              className={`rounded-lg border p-4 ${
+                checked[i] ? "border-emerald-200 bg-emerald-50/40" : "border-gray-200"
+              }`}
+            >
+              <h3 className="font-semibold text-sm">{item.heading}</h3>
+              <div className="whitespace-pre-wrap text-sm text-gray-800 mt-2">
+                {item.text}
+              </div>
+              <label className="flex items-start gap-2 text-sm mt-3 font-medium">
+                <input
+                  type="checkbox"
+                  name="agreeItem"
+                  value={i}
+                  checked={checked[i]}
+                  onChange={(e) =>
+                    setChecked((c) => c.map((v, j) => (j === i ? e.target.checked : v)))
+                  }
+                  className="mt-1"
+                />
+                <span>この項目を読み、同意します</span>
+              </label>
+            </li>
+          ))}
+        </ol>
+        <p className="text-sm text-gray-600">
+          同意した項目: {agreedCount} / {doc.items.length}
+        </p>
+
+        <div className="rounded-lg border border-gray-200 p-4 space-y-3">
+          <h3 className="font-semibold text-sm">本人確認と署名</h3>
+          {!letter.legalNameRegistered && (
+            <p className="text-sm text-rose-700 bg-rose-50 rounded-md px-3 py-2">
+              本名がまだ登録されていないため、今は同意できません。管理者に本名の登録を依頼してください。
+            </p>
+          )}
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              name="agree"
+              checked={agree}
+              onChange={(e) => setAgree(e.target.checked)}
+              className="mt-1"
+            />
+            <span>上のすべての項目の内容を確認し、自分の意思で同意します</span>
+          </label>
+          <div>
+            <label className="block text-sm text-gray-600 mb-1">
+              本名(開発部に登録されている本名。ニックネームや表示名は不可)
+            </label>
+            <input
+              name="signedName"
+              value={signedName}
+              onChange={(e) => setSignedName(e.target.value)}
+              autoComplete="off"
+              className="w-full max-w-xs rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-sm text-gray-600 mb-1">
+              手書き署名(本名で書いてください)
+            </label>
+            <SignaturePad onChange={setSignature} />
+          </div>
+          <div>
+            <label className="block text-sm text-gray-600 mb-1">
+              本人確認: ログインのパスワードをもう一度入力
+            </label>
+            <input
+              name="password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              className="w-full max-w-xs rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <p className="text-xs text-gray-400">
+            同意すると、本名・手書き署名・日時・本文のハッシュ値・接続元IP・ブラウザ情報が記録されます。
+          </p>
+        </div>
+        {state.error && <p className="text-sm text-red-600">{state.error}</p>}
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="submit"
+            disabled={submitting || !ready}
+            className="rounded-lg bg-brand text-white px-4 py-2 text-sm font-medium hover:bg-brand-dark disabled:opacity-50"
+          >
+            {submitting ? "送信中…" : "すべての項目に同意して署名する"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowDecline((v) => !v)}
+            className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
+          >
+            同意しない
+          </button>
+          {onSkip && <NextButton onClick={onSkip} />}
+        </div>
+      </form>
+
+      {showDecline && (
+        <form
+          action={declineAction}
+          className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-3"
+        >
+          <input type="hidden" name="id" value={letter.id} />
+          <p className="text-sm text-gray-700">
+            同意できない項目がある場合は、ここから「同意しない」と回答できます。回答は管理者に伝わり、管理者から個別に連絡します。
+          </p>
+          <div>
+            <label className="block text-sm text-gray-600 mb-1">
+              同意できない項目や理由(任意)
+            </label>
+            <textarea
+              name="reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              rows={3}
+              maxLength={1000}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-[inherit] bg-white"
+            />
+          </div>
+          {declineState.error && (
+            <p className="text-sm text-red-600">{declineState.error}</p>
+          )}
+          <button
+            type="submit"
+            disabled={declining}
+            className="rounded-lg bg-gray-700 text-white px-4 py-2 text-sm font-medium hover:bg-gray-800 disabled:opacity-50"
+          >
+            {declining ? "送信中…" : "同意しないと回答する"}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function PlainLetterBody({
   n,
   onSkip,
 }: {

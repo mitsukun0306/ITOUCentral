@@ -5,9 +5,15 @@ import { headers } from "next/headers";
 import { sha256 } from "@/lib/letter-proof";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { requireUser } from "@/lib/auth";
+import { requireUser, verifyPassword } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
-import { LETTER_TEMPLATES, PROCEDURE_LABEL, normalizeSignature } from "@/lib/letters";
+import {
+  CONSENT_IDENTITY_METHOD,
+  LETTER_TEMPLATES,
+  PROCEDURE_LABEL,
+  normalizeSignature,
+  parseConsent,
+} from "@/lib/letters";
 
 export type LetterFormState = { error?: string; ok?: string };
 
@@ -19,7 +25,7 @@ function revalidate() {
 const ALL_MEMBERS = "__ALL_MEMBERS__";
 
 const sendSchema = z.object({
-  template: z.enum(LETTER_TEMPLATES.map((t) => t.value) as ["MESSAGE", "NDA"]),
+  template: z.enum(LETTER_TEMPLATES.map((t) => t.value) as ["MESSAGE", "NDA", "CONSENT"]),
   recipient: z.string().min(1, "宛先を選んでください"),
   title: z.string().trim().min(1, "件名は必須です").max(100, "件名は100文字以内にしてください"),
   body: z.string().trim().min(1, "本文は必須です").max(20000, "本文が長すぎます"),
@@ -48,14 +54,19 @@ export async function sendLetter(
     d.recipient === ALL_MEMBERS
       ? await prisma.user.findMany({
           where: { active: true, role: "MEMBER" },
-          select: { id: true, name: true },
+          select: { id: true, name: true, legalName: true },
         })
       : await prisma.user.findMany({
           where: { id: d.recipient, active: true },
-          select: { id: true, name: true },
+          select: { id: true, name: true, legalName: true },
         });
   if (recipients.length === 0) {
     return { error: "送信できる宛先がいません" };
+  }
+  if (d.template === "CONSENT" && parseConsent(d.body).items.length === 0) {
+    return {
+      error: "同意書には項目が1つ以上必要です。項目の見出しは行頭を「■」で始めてください",
+    };
   }
 
   const procedureType = d.template === "MESSAGE" ? null : d.template;
@@ -79,7 +90,16 @@ export async function sendLetter(
       : recipients[0].name;
   await logAudit(admin, "おてがみ送信", `${kindLabel}「${d.title}」→ ${toLabel}`);
   revalidate();
-  return { ok: `${toLabel} に送信しました` };
+  // 同意書は本名で署名するため、本名が未登録の人は登録するまで同意できない
+  const noLegalName =
+    d.template === "CONSENT" ? recipients.filter((r) => !r.legalName) : [];
+  return {
+    ok:
+      `${toLabel} に送信しました` +
+      (noLegalName.length > 0
+        ? `。本名が未登録の人(${noLegalName.map((r) => r.name).join("、")})は、メンバー管理で本名を登録するまで同意できません`
+        : ""),
+  };
 }
 
 /** 受信者: メッセージを既読にする */
@@ -125,12 +145,56 @@ export async function completeProcedure(
   });
   if (!letter) return { error: "手続きが見つかりません" };
   if (letter.completedAt) return { error: "この手続きは完了済みです" };
-  if (!agreed) return { error: "内容に同意するにチェックを入れてください" };
-  if (!signedName) return { error: "署名として氏名を入力してください" };
-  if (normalizeSignature(signedName) !== normalizeSignature(user.name)) {
-    return {
-      error: `署名は登録されている氏名「${user.name}」と同じにしてください`,
-    };
+  const isConsent = letter.procedureType === "CONSENT";
+  if (isConsent && letter.declinedAt) {
+    return { error: "この同意書は「同意しない」で回答済みです" };
+  }
+  let agreedItems: number | null = null;
+  if (isConsent) {
+    // 同意書: 全項目への同意 + 本名の署名 + パスワード再入力(本人確認)
+    const items = parseConsent(letter.body).items;
+    const checked = new Set(formData.getAll("agreeItem").map(String));
+    const missing = items.findIndex((_, i) => !checked.has(String(i)));
+    if (missing >= 0) {
+      return {
+        error: `「${items[missing].heading}」に同意のチェックがありません。同意できない場合は「同意しない」を選んでください`,
+      };
+    }
+    agreedItems = items.length;
+    if (!agreed) return { error: "内容に同意するにチェックを入れてください" };
+
+    const me = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { legalName: true, passwordHash: true },
+    });
+    if (!me) return { error: "ユーザーが見つかりません" };
+    if (!me.legalName) {
+      return {
+        error: "本名がまだ登録されていません。管理者に本名の登録を依頼してください",
+      };
+    }
+    if (!signedName) return { error: "署名として本名を入力してください" };
+    // 登録された本名は画面に出さない(本人なら知っているはずの情報として照合する)
+    if (normalizeSignature(signedName) !== normalizeSignature(me.legalName)) {
+      await logAudit(user, "同意書の本人確認に失敗", `「${letter.title}」本名が一致しない`);
+      return {
+        error: "入力した本名が、登録されている本名と一致しません。違っている場合は管理者に確認してください",
+      };
+    }
+    const password = String(formData.get("password") ?? "");
+    if (!password) return { error: "本人確認のため、ログインのパスワードを入力してください" };
+    if (!(await verifyPassword(password, me.passwordHash))) {
+      await logAudit(user, "同意書の本人確認に失敗", `「${letter.title}」パスワードが違う`);
+      return { error: "パスワードが違います" };
+    }
+  } else {
+    if (!agreed) return { error: "内容に同意するにチェックを入れてください" };
+    if (!signedName) return { error: "署名として氏名を入力してください" };
+    if (normalizeSignature(signedName) !== normalizeSignature(user.name)) {
+      return {
+        error: `署名は登録されている氏名「${user.name}」と同じにしてください`,
+      };
+    }
   }
 
   if (!signature) return { error: "手書きで署名してください" };
@@ -145,8 +209,10 @@ export async function completeProcedure(
   const now = new Date();
   // 二重送信対策: 未完了のときだけ更新する
   const res = await prisma.letter.updateMany({
-    where: { id: letter.id, completedAt: null },
+    where: { id: letter.id, completedAt: null, declinedAt: null },
     data: {
+      identityMethod: isConsent ? CONSENT_IDENTITY_METHOD : null,
+      agreedItems,
       completedAt: now,
       readAt: letter.readAt ?? now,
       signedName,
@@ -161,7 +227,46 @@ export async function completeProcedure(
   const label = letter.procedureType
     ? PROCEDURE_LABEL[letter.procedureType]
     : "事務手続き";
-  await logAudit(user, "事務手続き完了", `${label}「${letter.title}」署名: ${signedName}`);
+  await logAudit(
+    user,
+    isConsent ? "同意書に同意" : "事務手続き完了",
+    `${label}「${letter.title}」署名: ${signedName}` +
+      (isConsent ? `(全${agreedItems}項目・パスワード再入力で本人確認)` : ""),
+  );
   revalidate();
   return { ok: "手続きが完了しました" };
+}
+
+/** 受信者: 同意書に「同意しない」と回答する(理由は任意)。管理者に伝わり、おてがみBOXからは外れる */
+export async function declineConsent(
+  _prev: LetterFormState,
+  formData: FormData,
+): Promise<LetterFormState> {
+  const user = await requireUser();
+  const id = String(formData.get("id") ?? "");
+  const reason = String(formData.get("reason") ?? "").trim().slice(0, 1000);
+
+  const letter = await prisma.letter.findFirst({
+    where: { id, recipientId: user.id, kind: "PROCEDURE", procedureType: "CONSENT" },
+  });
+  if (!letter) return { error: "同意書が見つかりません" };
+  if (letter.completedAt) return { error: "この同意書は同意済みです" };
+
+  const now = new Date();
+  const res = await prisma.letter.updateMany({
+    where: { id: letter.id, completedAt: null, declinedAt: null },
+    data: {
+      declinedAt: now,
+      declineReason: reason || null,
+      readAt: letter.readAt ?? now,
+    },
+  });
+  if (res.count === 0) return { error: "この同意書は回答済みです" };
+  await logAudit(
+    user,
+    "同意書に同意しない",
+    `「${letter.title}」${reason ? ` 理由: ${reason}` : ""}`,
+  );
+  revalidate();
+  return { ok: "「同意しない」で回答しました" };
 }

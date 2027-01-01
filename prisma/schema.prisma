@@ -50,6 +50,7 @@ enum ExpenseStatus {
 model User {
   id           String   @id @default(cuid())
   name         String
+  legalName    String? // 本名(同意書の本人確認に使う。管理者だけが登録・変更できる)
   email        String   @unique
   passwordHash String
   role         Role     @default(MEMBER)
@@ -314,6 +315,7 @@ enum LetterKind {
 /// 事務手続きの種類(今後追加していく)
 enum ProcedureType {
   NDA // 秘密保持契約(NDA)の締結
+  CONSENT // 同意書(項目ごとの同意 + 本人確認 + 本名の署名)
 }
 
 /// おてがみBOX: 管理者 → メンバーへのメッセージ / 事務手続き(宛先ごとに1レコード)
@@ -335,6 +337,10 @@ model Letter {
   signedBodyHash  String? // 締結時点の本文の SHA-256(改ざん検知用)
   signedIp        String? // 締結時のIPアドレス
   signedUserAgent String? // 締結時のブラウザ情報
+  identityMethod  String? // 同意書: 同意時に行った本人確認の方法(例: PASSWORD+LEGAL_NAME)
+  agreedItems     Int? // 同意書: 同意した項目の数(全項目)
+  declinedAt      DateTime? // 同意書: 「同意しない」を選んだ日時
+  declineReason   String? // 同意書: 同意しない理由(任意)
   createdAt       DateTime       @default(now())
 
   @@index([recipientId, createdAt])

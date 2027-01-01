@@ -1,7 +1,13 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
-import { LETTER_TEMPLATES, ndaTemplate, type LetterTemplateValue } from "@/lib/letters";
+import {
+  LETTER_TEMPLATES,
+  ndaTemplate,
+  newYearConsentTemplate,
+  parseConsent,
+  type LetterTemplateValue,
+} from "@/lib/letters";
 import { sendLetter, type LetterFormState } from "./actions";
 
 const ALL_MEMBERS = "__ALL_MEMBERS__";
@@ -9,6 +15,12 @@ const ALL_MEMBERS = "__ALL_MEMBERS__";
 function defaults(t: LetterTemplateValue, companyName: string) {
   if (t === "NDA") {
     return { title: "秘密保持契約(NDA)締結のお願い", body: ndaTemplate(companyName) };
+  }
+  if (t === "CONSENT") {
+    return {
+      title: "2027年1月からの変更点についての同意のお願い",
+      body: newYearConsentTemplate(companyName),
+    };
   }
   return { title: "", body: "" };
 }
@@ -99,6 +111,11 @@ export function LetterComposer({
       <div>
         <label className="block text-sm text-gray-600 mb-1">
           本文
+          {template === "CONSENT" && (
+            <span className="text-xs text-gray-400 ml-2">
+              雛形です。行頭が「■」の行が項目の見出しになります(今は {parseConsent(body).items.length} 項目)
+            </span>
+          )}
           {template === "NDA" && (
             <span className="text-xs text-gray-400 ml-2">
               雛形です。実際の契約内容に合わせて編集してから送ってください
@@ -109,14 +126,27 @@ export function LetterComposer({
           name="body"
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          rows={template === "NDA" ? 14 : 5}
+          rows={template === "MESSAGE" ? 5 : template === "CONSENT" ? 22 : 14}
           className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-[inherit]"
         />
       </div>
-      {template !== "MESSAGE" && (
+      {template === "NDA" && (
         <p className="text-xs text-gray-500">
           受け取った人は本文を確認し「同意」にチェック+氏名の署名で手続きを完了します。完了するまでおてがみBOXに残ります。
         </p>
+      )}
+      {template === "CONSENT" && (
+        <div className="text-xs text-gray-600 bg-amber-50 border border-amber-100 rounded-lg p-3 space-y-1">
+          <p>
+            受け取った人は、項目ごとに同意のチェックを入れ、本名の入力・手書きの署名・パスワードの再入力(本人確認)をして同意します。「同意しない」も選べ、その場合は理由とあわせて「送信したおてがみ」に表示されます。
+          </p>
+          <p>
+            署名は、メンバー管理で登録した本名と一致したときだけ受け付けます。送る前に、宛先の本名を登録してください。
+          </p>
+          <p>
+            本文は、実際の運用と合っているかを確かめてから送ってください。まだ本番に入っていない機能の項目は、消すか、機能が入ってから送ってください。送ったあとは本文を変えられません。
+          </p>
+        </div>
       )}
       {state.error && <p className="text-sm text-red-600">{state.error}</p>}
       {state.ok && <p className="text-sm text-emerald-600">{state.ok}</p>}
