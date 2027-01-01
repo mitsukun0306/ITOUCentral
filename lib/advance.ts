@@ -5,7 +5,8 @@
 //
 // 手数料の決まり(オンのときだけ。既定はオフ = 0円):
 // - 支給日まで 5日以内は無料
-// - それより前は、利息制限法の上限の年率を、支給日までの日数で日割りした額(1円未満切り捨て)
+// - それより前は、利息制限法の上限の年率を、支給日までの日数で日割りした額(1円未満切り捨て)。
+//   手数料は先に引いて振り込むので、受け取る額を元本として上限に収める(同法 第2条)
 //   未精算の前払いの合計(今回を含む)が 10万円未満 = 年20% / 100万円未満 = 年18% / それ以上 = 年15%
 // - 名目を問わず、これより高い手数料は取れない(振込手数料などを別に足さない)
 import { jstYmd } from "@/lib/pay-schedule";
@@ -76,7 +77,14 @@ export function advanceFee(p: {
   const y1 = Number(p.today.slice(0, 4));
   const y2 = Number(p.payDate.slice(0, 4));
   const yearDays = isLeap(y1) || isLeap(y2) ? 366 : 365;
-  const fee = Math.floor((p.amount * ratePercent * days) / (100 * yearDays));
+  // 手数料は前払い額から先に引いて振り込む(利息の天引き)。この場合の上限は、
+  // 前払い額ではなく「実際に受け取る額」を元本として計算する(利息制限法 第2条)。
+  //   fee <= (amount - fee) × 率 × 日数 / 年の日数
+  //   → fee <= amount × 率 × 日数 / (100 × 年の日数 + 率 × 日数)
+  // 率の区分は前払い額の合計で決める(受け取る額より大きいので、率が高くなる側には倒れない)。
+  const fee = Math.floor(
+    (p.amount * ratePercent * days) / (100 * yearDays + ratePercent * days),
+  );
   return { fee, receive: p.amount - fee, days, ratePercent, freeReason: null };
 }
 
@@ -105,7 +113,7 @@ export function advanceConsentText(p: {
 }): string {
   const feeLine =
     p.fee.fee > 0
-      ? `手数料は最大 ${y(p.fee.fee)}(年${p.fee.ratePercent}%を支給日までの${p.fee.days}日で日割り)。振り込みが遅くなった分だけ手数料は下がり、これより上がることはありません。`
+      ? `手数料は最大 ${y(p.fee.fee)}(受け取る額に対して年${p.fee.ratePercent}%を、支給日までの${p.fee.days}日で日割りした額まで)。振り込みが遅くなった分だけ手数料は下がり、これより上がることはありません。`
       : "手数料は 0円 です。";
   return [
     `${p.year}年${p.month}月分の報酬のうち ${y(p.amount)} を、支給日(${p.payDate})より前に受け取ります。`,
