@@ -171,7 +171,7 @@ export function PricingAdvisor({
             {monthFields}
             <p className="text-sm font-medium">Yorisoi から取得</p>
             <p className="text-xs text-gray-500">
-              今の期間の「収入 − 固定費」の金額だけを受け取ります。食費などの生活費は引かれていない額です。収入や明細は受け取りません。
+              Yorisoi の「期間の終わりまでに使える残り」から、これからの生活費の予想を引いた金額だけを受け取ります。前の期間の赤字や黒字は持ち越しません。収入や明細は受け取りません。
             </p>
             <button
               type="submit"
@@ -307,6 +307,16 @@ export function PricingAdvisor({
           <p className="text-xs text-gray-500">
             AIには、予算の金額とタスクの題名・説明・現在の報酬額を送ります(メンバーの名前は送りません)。1回ごとに数円〜十数円ほどの利用料がかかります。1分ほどかかることがあります。
           </p>
+          {!budget && (
+            <p className="text-xs text-amber-700 bg-amber-50 rounded-md px-3 py-2">
+              ボタンを押せない理由: {year}年{month}月の予算がまだ設定されていません。上の「1. 予算」で金額を保存してください。
+            </p>
+          )}
+          {tasks.length === 0 && (
+            <p className="text-xs text-amber-700 bg-amber-50 rounded-md px-3 py-2">
+              ボタンを押せない理由: {year}年{month}月に支払う見込みの未完了タスク(未着手・進行中)が0件です。完了申請中・完了のタスク、支給月がほかの月のタスク、期限が来月以降のタスクは数えません。タスクを追加するか、上の「‹ ›」でタスクがある月に切り替えてください。
+            </p>
+          )}
           {!aiReady && (
             <p className="text-xs text-amber-700 bg-amber-50 rounded-md px-3 py-2">
               AIのAPIキー(ANTHROPIC_API_KEY)がまだ設定されていません。それまでは「計算だけで案を作る」が使えます。
