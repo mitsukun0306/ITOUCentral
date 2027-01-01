@@ -12,7 +12,13 @@ export default async function TasksPage() {
   const tasks = await prisma.task.findMany({
     where: isAdmin ? {} : { assigneeId: user.id },
     orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
-    include: { assignee: { select: { id: true, name: true } } },
+    include: {
+      assignee: { select: { id: true, name: true } },
+      // 断られた記録は管理者だけに見せる
+      ...(isAdmin
+        ? { declines: { orderBy: { createdAt: "desc" as const } } }
+        : {}),
+    },
   });
 
   const members = isAdmin
@@ -52,6 +58,12 @@ export default async function TasksPage() {
             ? taskPayable(t)
             : null,
         penaltyLabel: t.status === "REVIEW" ? lateInfo(t).label : null,
+        declines: ("declines" in t ? t.declines : []).map((d) => ({
+          id: d.id,
+          userName: d.userName,
+          reason: d.reason,
+          createdAt: d.createdAt.toISOString(),
+        })),
       }))}
       members={members}
     />

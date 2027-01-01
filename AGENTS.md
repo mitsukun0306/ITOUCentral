@@ -20,6 +20,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 - 給与計算は `lib/payroll.ts` に集約(`computePayroll`, `taskAmount`)。方式は `PayrollMethod`。
 - 料金提案AI は `lib/pricing.ts`(純粋関数・AI の出力の検証)/ `lib/pricing-ai.ts`(Claude 呼び出し)/ `lib/funds.ts`(Yorisoi から金額だけ取得)。AI の金額は必ず `normalizeProposal` を通す。
 - 予算に合わせた自動調整は `lib/budget-adjust.ts`(純粋関数)/ `lib/budget-adjust-data.ts`。報酬の金額は変えず、先送り(支給月 `payoutYear/Month` を後ろへ)か分割(`TaskInstallment` = 2回目以降)で対応する。担当者がいるタスクは `PayoutChangeRequest` で本人が承諾した分だけ反映(`lib/payout-change.ts`)。月ごとの支払額は `computePayroll` の `lines`(`payoutSchedule`)を使う。
+- タスクの依頼の拒否は `declineTask`(`app/(app)/tasks/actions.ts`)。未着手のときだけ本人が断れ、担当者なしに戻して `TaskDecline` に記録する。評価・ランク・報酬の数値は自動では変えない(業務委託のため)。
 - 金額は整数(円)で保持。表示は `lib/format.ts` の `yen()`。
 - 認証必須ページは `app/(app)/` 配下(レイアウトで未ログインをリダイレクト)。
 

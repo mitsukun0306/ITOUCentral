@@ -185,6 +185,56 @@ export async function updateTaskStatus(taskId: string, status: TaskStatus) {
   revalidatePath("/notifications");
 }
 
+/**
+ * メンバー: 自分に依頼された「未着手」のタスクを断る。
+ * タスクは担当者なしに戻し、断った記録(TaskDecline)を残す。評価・ランク・報酬の数値はここでは変えない。
+ */
+export async function declineTask(
+  taskId: string,
+  reason?: string,
+): Promise<{ error?: string }> {
+  const user = await requireUser();
+  const task = await prisma.task.findUnique({ where: { id: taskId } });
+  if (!task) return { error: "タスクが見つかりません" };
+  if (task.assigneeId !== user.id) return { error: "権限がありません" };
+  if (task.status !== "TODO") {
+    return { error: "着手したあとのタスクは拒否できません" };
+  }
+  const note = (reason ?? "").trim().slice(0, 500) || null;
+
+  const declined = await prisma.$transaction(async (tx) => {
+    // 同時に着手・担当変更された場合は何もしない
+    const res = await tx.task.updateMany({
+      where: { id: taskId, assigneeId: user.id, status: "TODO" },
+      data: { assigneeId: null },
+    });
+    if (res.count === 0) return false;
+    await tx.taskDecline.create({
+      data: { taskId, userId: user.id, userName: user.name, reason: note },
+    });
+    // この人あての、返事待ちの「支払いの変更のお願い」は無効にする
+    await tx.payoutChangeRequest.updateMany({
+      where: { taskId, userId: user.id, status: "PENDING" },
+      data: { status: "CANCELED", decidedAt: new Date() },
+    });
+    return true;
+  });
+  if (!declined) {
+    return { error: "タスクの状態が変わったため、拒否できませんでした" };
+  }
+
+  await logAudit(
+    user,
+    "タスク依頼の拒否",
+    note ? `${task.title}(理由: ${note})` : task.title,
+  );
+  revalidatePath("/tasks");
+  revalidatePath("/dashboard");
+  revalidatePath("/notifications");
+  revalidatePath("/payroll");
+  return {};
+}
+
 export async function deleteTask(taskId: string) {
   const admin = await requireAdmin();
   const task = await prisma.task.findUnique({ where: { id: taskId } });

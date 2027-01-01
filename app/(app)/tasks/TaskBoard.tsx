@@ -4,6 +4,7 @@ import { useState, useTransition, useActionState, useEffect } from "react";
 import {
   upsertTask,
   updateTaskStatus,
+  declineTask,
   deleteTask,
   type TaskFormState,
 } from "./actions";
@@ -39,6 +40,8 @@ type TaskDTO = {
   submittedAt: string | null;
   provisionalReward: number | null;
   penaltyLabel: string | null;
+  /** 依頼を断られた記録(管理者のみ。新しい順) */
+  declines: { id: string; userName: string; reason: string | null; createdAt: string }[];
 };
 
 type Member = { id: string; name: string };
@@ -74,10 +77,13 @@ function StatusButtons({
   status,
   isAdmin,
   onChange,
+  onDecline,
 }: {
   status: TaskStatus;
   isAdmin: boolean;
   onChange: (s: TaskStatus) => void;
+  /** メンバーが着手前の依頼を拒否できるときだけ渡す */
+  onDecline?: () => void;
 }) {
   const btn = (s: TaskStatus, label: string, active: boolean, clickable: boolean) => (
     <button
@@ -119,6 +125,15 @@ function StatusButtons({
           false,
           true,
         )}
+      {onDecline && (
+        <button
+          type="button"
+          onClick={onDecline}
+          className="text-xs px-2.5 py-1 rounded-md border border-red-200 bg-white text-red-600 hover:bg-red-50 transition-colors"
+        >
+          拒否する
+        </button>
+      )}
     </div>
   );
 }
@@ -138,6 +153,7 @@ export function TaskBoard({
   const [showForm, setShowForm] = useState(false);
   const [filter, setFilter] = useState<TaskStatus | "ALL">("ALL");
   const [consentTask, setConsentTask] = useState<TaskDTO | null>(null);
+  const [declineTarget, setDeclineTarget] = useState<TaskDTO | null>(null);
   const [, startTransition] = useTransition();
 
   // 期限超過判定用の時刻(クライアント確定後にのみ有効化しハイドレーション不一致を回避)
@@ -285,12 +301,35 @@ export function TaskBoard({
                       </p>
                     )}
 
+                    {isAdmin && t.declines.length > 0 && (
+                      <div className="mt-2 rounded-md bg-rose-50 border border-rose-100 px-2.5 py-1.5 text-[12px] text-rose-800 space-y-0.5">
+                        {t.declines.map((d) => (
+                          <p key={d.id}>
+                            {formatDate(d.createdAt)} に <b>{d.userName}</b>{" "}
+                            さんが依頼を拒否
+                            {d.reason && (
+                              <span className="text-rose-700">
+                                (理由: {d.reason})
+                              </span>
+                            )}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+
                     {canEditStatus(t) && (
                       <div className="mt-2.5">
                         <StatusButtons
                           status={t.status}
                           isAdmin={isAdmin}
                           onChange={(s) => handleStatusChange(t, s)}
+                          onDecline={
+                            !isAdmin &&
+                            t.status === "TODO" &&
+                            t.assigneeId === currentUserId
+                              ? () => setDeclineTarget(t)
+                              : undefined
+                          }
                         />
                         {!isAdmin && t.status === "REVIEW" && (
                           <p className="text-[11px] text-blue-600 mt-1">
@@ -353,6 +392,105 @@ export function TaskBoard({
           }}
         />
       )}
+
+      {declineTarget && (
+        <DeclineModal
+          task={declineTarget}
+          onClose={() => setDeclineTarget(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 依頼を拒否する前の警告。ここで本人が最終判断する。 */
+function DeclineModal({
+  task,
+  onClose,
+}: {
+  task: TaskDTO;
+  onClose: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  const submit = () => {
+    setError(null);
+    startTransition(async () => {
+      const res = await declineTask(task.id, reason);
+      if (res.error) setError(res.error);
+      else onClose();
+    });
+  };
+
+  return (
+    <div
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="decline-title"
+      className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50"
+    >
+      <div className="bg-white rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
+        <div className="px-5 py-4 border-b border-gray-100">
+          <h2 id="decline-title" className="font-semibold text-red-700">
+            ⚠ 本当にこの依頼を拒否しますか?
+          </h2>
+          <p className="text-xs text-gray-500 mt-1">「{task.title}」</p>
+        </div>
+        <div className="p-5 space-y-4">
+          <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-gray-700 space-y-2">
+            <p className="font-medium text-red-800">
+              拒否する前に、次のことを確認してください。
+            </p>
+            <ul className="list-disc pl-5 space-y-1.5">
+              <li>
+                拒否した記録は管理者に伝わり、
+                <b>開発部内での評価や、今後の依頼に影響する場合があります。</b>
+              </li>
+              <li>
+                このタスクの報酬
+                {taskAmount(task) > 0 && <>({yen(taskAmount(task))})</>}
+                は受け取れず、<b>ランクの実績にも加算されません。</b>
+              </li>
+              <li>
+                拒否するとタスクは自分の一覧から消え、
+                <b>自分では取り消せません。</b>
+              </li>
+            </ul>
+          </div>
+          <label className="block text-sm">
+            <span className="text-gray-600">理由(任意・管理者に伝わります)</span>
+            <textarea
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              maxLength={500}
+              rows={2}
+              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+            />
+          </label>
+          {error && <p className="text-sm text-red-600">{error}</p>}
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              autoFocus
+              disabled={pending}
+              onClick={onClose}
+              className="px-4 py-2 text-sm rounded-lg bg-brand text-white hover:bg-brand-dark disabled:opacity-40"
+            >
+              拒否せずに戻る
+            </button>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={submit}
+              className="px-4 py-2 text-sm rounded-lg border border-red-300 text-red-700 hover:bg-red-50 disabled:opacity-40"
+            >
+              {pending ? "送信中…" : "それでも拒否する"}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

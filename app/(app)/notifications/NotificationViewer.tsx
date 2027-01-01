@@ -51,6 +51,12 @@ const KIND_STYLE: Record<
     icon: "💳",
     ring: "border-emerald-200",
   },
+  TASK_DECLINED: {
+    badge: "bg-rose-100 text-rose-700",
+    label: "依頼の拒否",
+    icon: "🙅",
+    ring: "border-rose-200",
+  },
   DEADLINE_OVERDUE: {
     badge: "bg-red-100 text-red-700",
     label: "期限超過",
