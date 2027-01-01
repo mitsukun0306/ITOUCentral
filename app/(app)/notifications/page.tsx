@@ -13,10 +13,17 @@ type LetterRow = {
   readAt: Date | null;
   completedAt: Date | null;
   declinedAt: Date | null;
+  withdrawnAt: Date | null;
 };
 
 function statusOf(l: LetterRow): { label: string; cls: string } {
   if (l.kind === "PROCEDURE") {
+    if (l.withdrawnAt) {
+      return {
+        label: `取り下げ(送り直し済み) ${formatDateTime(l.withdrawnAt)}`,
+        cls: "text-gray-400",
+      };
+    }
     if (l.declinedAt) {
       return { label: `同意しない ${formatDateTime(l.declinedAt)}`, cls: "text-amber-700" };
     }
@@ -98,6 +105,7 @@ export default async function NotificationsPage() {
       OR: [
         { kind: "PROCEDURE", completedAt: { not: null } },
         { kind: "PROCEDURE", declinedAt: { not: null } },
+        { kind: "PROCEDURE", withdrawnAt: { not: null } },
         { kind: "MESSAGE", readAt: { not: null } },
       ],
     },
@@ -121,6 +129,24 @@ export default async function NotificationsPage() {
       ])
     : [[], null, []];
 
+  // 同意書が未対応(同意も「同意しない」もまだ)の人数(送り直しの宛先)
+  const pendingConsentCount = isAdmin
+    ? await prisma.user.count({
+        where: {
+          active: true,
+          letters: {
+            some: {
+              kind: "PROCEDURE",
+              procedureType: "CONSENT",
+              completedAt: null,
+              declinedAt: null,
+              withdrawnAt: null,
+            },
+          },
+        },
+      })
+    : 0;
+
   return (
     <div className="space-y-5">
       <div>
@@ -138,6 +164,8 @@ export default async function NotificationsPage() {
           <LetterComposer
             users={users}
             companyName={setting?.companyName ?? "いとう開発部"}
+            advanceFeeEnabled={setting?.advanceFeeEnabled ?? false}
+            pendingConsentCount={pendingConsentCount}
           />
           <section className="bg-white rounded-xl border border-gray-200 p-5">
             <h2 className="font-semibold mb-3">送信したおてがみ</h2>
