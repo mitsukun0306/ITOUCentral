@@ -21,6 +21,7 @@ export default async function SettingsPage() {
           payNextMonth: setting.payrollPayNextMonth,
           from: setting.payrollRuleFrom.toISOString(),
         }}
+        advanceFeeEnabled={setting.advanceFeeEnabled}
         benefits={{
           retreat: setting.benefitRetreatEnabled,
           expense: setting.benefitExpenseEnabled,

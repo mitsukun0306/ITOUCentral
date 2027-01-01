@@ -33,6 +33,12 @@ const KIND_STYLE: Record<
     icon: "💴",
     ring: "border-amber-200",
   },
+  ADVANCE_REQUEST: {
+    badge: "bg-amber-100 text-amber-700",
+    label: "前払いの申請",
+    icon: "💴",
+    ring: "border-amber-200",
+  },
   COMPLETION_REQUEST: {
     badge: "bg-blue-100 text-blue-700",
     label: "完了申請",

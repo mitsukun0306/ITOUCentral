@@ -2,7 +2,15 @@ import "server-only";
 import { prisma } from "@/lib/db";
 import { yen } from "@/lib/format";
 import type { PaySchedule } from "@/lib/pay-schedule";
-import { basePayoutMonth, getPaySchedule, taskPayable, type YearMonth } from "@/lib/payroll";
+import {
+  basePayoutMonth,
+  computePayroll,
+  getPaySchedule,
+  getSetting,
+  sumDeductions,
+  taskPayable,
+  type YearMonth,
+} from "@/lib/payroll";
 import { expectedPayoutMonth } from "@/lib/pricing";
 import { taskAmount } from "@/lib/reward";
 import type { PayoutChangeRequest, Task } from "@/lib/generated/prisma";
@@ -108,7 +116,44 @@ export async function changeBlocker(
   if (locked.length > 0) {
     return `${locked.map(ymLabel).join("・")}の給与はすでに確定しています`;
   }
+  // 前払いを受けた(申請した)月から報酬を動かすと、天引きが報酬を超えてしまう
+  if (task.status === "DONE") {
+    const leaving =
+      r.kind === "DEFER"
+        ? r.amount
+        : ((r.parts as SplitPart[] | null) ?? []).reduce((s, p) => s + p.amount, 0);
+    const shortage = await advanceShortage(r.userId, now.base, leaving);
+    if (shortage) return shortage;
+  }
   return null;
+}
+
+/**
+ * ある月の報酬を leaving 円だけ後の月へ動かすと、その月の前払い(振り込み済みの天引き・申請中)を
+ * 残りの報酬でまかなえなくなるか。なるなら理由を返す。前払いがない月は対象外。
+ */
+export async function advanceShortage(
+  userId: string,
+  month: YearMonth,
+  leaving: number,
+): Promise<string | null> {
+  const advances = await prisma.advanceRequest.findMany({
+    where: { userId, ...month, status: { in: ["REQUESTED", "PAID"] } },
+    select: { amount: true, status: true },
+  });
+  if (advances.length === 0) return null;
+  const saved = await prisma.payroll.findUnique({
+    where: { userId_year_month: { userId, ...month } },
+    select: { method: true },
+  });
+  const method = saved?.method ?? (await getSetting()).defaultPayrollMethod;
+  const { amount: earned } = await computePayroll(userId, month.year, month.month, method);
+  const deductions = sumDeductions(
+    await prisma.payrollDeduction.findMany({ where: { userId, ...month }, select: { amount: true } }),
+  );
+  const requested = sumDeductions(advances.filter((a) => a.status === "REQUESTED"));
+  if (earned - leaving >= deductions + requested) return null;
+  return `${ymLabel(month)}分の報酬から前払い(${yen(sumDeductions(advances))})を受けている、または申請しているため、この変更をすると天引きが報酬を超えます`;
 }
 
 /** お願いの内容をタスクに反映する(トランザクションの中で呼ぶ操作の配列を返す) */

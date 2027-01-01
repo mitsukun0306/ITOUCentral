@@ -67,6 +67,7 @@ model User {
   rouletteSpins RouletteSpin[]
   payoutChanges PayoutChangeRequest[]
   taskDeclines  TaskDecline[]
+  advances      AdvanceRequest[]
 }
 
 /// タスク(成果報酬の元データ)
@@ -173,8 +174,46 @@ model PayrollDeduction {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  /// 前払いの精算として自動で作られた天引きなら、そのもとの前払い(手では編集・削除できない)
+  advance AdvanceRequest?
+
   @@index([userId, year, month])
   @@index([year, month])
+}
+
+enum AdvanceStatus {
+  REQUESTED // 本人が条件(手数料・受取額・天引き額)を承諾して申請した。管理者の振り込み待ち
+  PAID // 管理者が振り込んだ。対象の給与月に天引きを登録済み
+  REJECTED // 管理者が断った(天引きなし)
+  CANCELED // 本人が取り下げた、または管理者が振り込みの記録を取り消した(天引きなし)
+}
+
+/// 報酬の前払い。すでに終わった仕事の報酬の範囲で、支給日より前に受け取る。
+/// 本人が手数料・受取額・天引き額を見て承諾した申請だけを記録し、振り込んだときに天引きを作る。
+model AdvanceRequest {
+  id          String            @id @default(cuid())
+  userId      String
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  year        Int // 精算する給与月(この月の給与から amount を天引きする)
+  month       Int
+  amount      Int // 前払い額 = 天引き額(円)
+  fee         Int // 本人が承諾した手数料(円)。実際の手数料はこれを超えない
+  payDate     String // 申請した時点の、その給与月の支給日(YYYY-MM-DD)
+  status      AdvanceStatus     @default(REQUESTED)
+  consentAt   DateTime // 本人が承諾した日時
+  consentText String // 承諾した条件の文面(そのまま残す)
+  paidFee     Int? // 振り込んだ日で計算し直した手数料(円)。fee 以下
+  paidAt      DateTime? // 管理者が振り込みを記録した日時
+  decidedById String?
+  decidedAt   DateTime?
+  deductionId String?           @unique
+  deduction   PayrollDeduction? @relation(fields: [deductionId], references: [id], onDelete: SetNull)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@index([userId, status])
+  @@index([userId, year, month])
+  @@index([status])
 }
 
 /// アプリ全体設定(1レコードのみ)
@@ -194,6 +233,8 @@ model Setting {
   payrollPayNextMonth   Boolean       @default(true)
   /// 締め日・支給日のルールを使い始めた時刻(これより前の日付は「暦の月 = 支給月」のまま)
   payrollRuleFrom       DateTime      @default(dbgenerated("'2026-12-31 15:00:00'::timestamp without time zone"))
+  /// 前払いの手数料を取るか(既定はオフ = 0円)。オンのときは利息制限法の上限の年率を日割りした額。支給日まで5日以内は常に無料
+  advanceFeeEnabled     Boolean       @default(false)
   updatedAt             DateTime      @updatedAt
 }
 
