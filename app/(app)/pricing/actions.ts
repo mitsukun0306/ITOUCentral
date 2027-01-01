@@ -69,7 +69,7 @@ export async function saveBudget(
   return { ok: "予算を保存しました" };
 }
 
-/** Yorisoi から「生活費を引いた月の余り」を取得して、その月の予算にする */
+/** Yorisoi から「収入から固定費を引いた額」を取得して、その月の予算にする */
 export async function importBudgetFromYorisoi(
   _prev: PricingState,
   formData: FormData,
