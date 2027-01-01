@@ -5,6 +5,7 @@ import {
   createMember,
   toggleActive,
   resetPassword,
+  setLegalName,
   type MemberFormState,
 } from "./actions";
 import type { Role } from "@/lib/generated/prisma";
@@ -12,6 +13,7 @@ import type { Role } from "@/lib/generated/prisma";
 type Member = {
   id: string;
   name: string;
+  legalName: string | null;
   email: string;
   role: Role;
   active: boolean;
@@ -27,6 +29,7 @@ export function MembersManager({
 }) {
   const [showCreate, setShowCreate] = useState(false);
   const [resetting, setResetting] = useState<Member | null>(null);
+  const [naming, setNaming] = useState<Member | null>(null);
   const [, startTransition] = useTransition();
 
   return (
@@ -47,6 +50,7 @@ export function MembersManager({
             <thead>
               <tr className="text-left text-gray-400 border-b border-gray-100">
                 <th className="px-4 py-2 font-medium">氏名</th>
+                <th className="px-4 py-2 font-medium">本名(同意書の署名用)</th>
                 <th className="px-4 py-2 font-medium">メール</th>
                 <th className="px-4 py-2 font-medium">権限</th>
                 <th className="px-4 py-2 font-medium">タスク</th>
@@ -58,6 +62,19 @@ export function MembersManager({
               {members.map((m) => (
                 <tr key={m.id} className="border-b border-gray-50">
                   <td className="px-4 py-2 font-medium">{m.name}</td>
+                  <td className="px-4 py-2 whitespace-nowrap">
+                    {m.legalName ? (
+                      <span>{m.legalName}</span>
+                    ) : (
+                      <span className="text-xs text-rose-600">未登録</span>
+                    )}
+                    <button
+                      onClick={() => setNaming(m)}
+                      className="text-brand text-xs hover:underline ml-2"
+                    >
+                      {m.legalName ? "変更" : "登録"}
+                    </button>
+                  </td>
                   <td className="px-4 py-2 text-gray-500">{m.email}</td>
                   <td className="px-4 py-2">
                     <span
@@ -108,6 +125,9 @@ export function MembersManager({
       )}
       {resetting && (
         <ResetModal member={resetting} onClose={() => setResetting(null)} />
+      )}
+      {naming && (
+        <LegalNameModal member={naming} onClose={() => setNaming(null)} />
       )}
     </div>
   );
@@ -165,6 +185,41 @@ function ResetModal({
         <Field label="新しいパスワード" required>
           <input name="password" type="text" required className={inputCls} />
         </Field>
+        <FormError error={state.error} />
+        <Actions pending={pending} onClose={onClose} />
+      </form>
+    </Modal>
+  );
+}
+
+function LegalNameModal({
+  member,
+  onClose,
+}: {
+  member: Member;
+  onClose: () => void;
+}) {
+  const [state, action, pending] = useActionState(setLegalName, initial);
+  useEffect(() => {
+    if (state.ok) onClose();
+  }, [state.ok, onClose]);
+
+  return (
+    <Modal title={`${member.name} の本名`} onClose={onClose}>
+      <form action={action} className="space-y-4">
+        <input type="hidden" name="id" value={member.id} />
+        <Field label="本名(戸籍などの氏名)">
+          <input
+            name="legalName"
+            defaultValue={member.legalName ?? ""}
+            maxLength={60}
+            autoComplete="off"
+            className={inputCls}
+          />
+        </Field>
+        <p className="text-xs text-gray-500">
+          同意書の署名は、ここに登録した本名と一致したときだけ受け付けます(空白の有無は区別しません)。本人には表示しません。身分証などで確かめた氏名を登録してください。
+        </p>
         <FormError error={state.error} />
         <Actions pending={pending} onClose={onClose} />
       </form>

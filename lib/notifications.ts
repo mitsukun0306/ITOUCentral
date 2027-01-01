@@ -30,6 +30,10 @@ export type AppNotification = {
     senderName: string;
     createdAt: string;
     procedureLabel: string | null;
+    /** 同意書(項目ごとの同意・本人確認・本名の署名が必要) */
+    isConsent: boolean;
+    /** 同意書: 本人の本名が登録されているか(未登録だと同意できない) */
+    legalNameRegistered: boolean;
   };
 };
 
@@ -55,12 +59,22 @@ export async function getNotifications(
     where: {
       recipientId: user.id,
       OR: [
-        { kind: "PROCEDURE", completedAt: null },
+        { kind: "PROCEDURE", completedAt: null, declinedAt: null },
         { kind: "MESSAGE", readAt: null },
       ],
     },
     orderBy: { createdAt: "asc" },
   });
+  const legalNameRegistered = letters.some((l) => l.procedureType === "CONSENT")
+    ? Boolean(
+        (
+          await prisma.user.findUnique({
+            where: { id: user.id },
+            select: { legalName: true },
+          })
+        )?.legalName,
+      )
+    : false;
   const letterItems = (procedure: boolean) =>
     letters
       .filter((l) => (l.kind === "PROCEDURE") === procedure)
@@ -78,6 +92,8 @@ export async function getNotifications(
           senderName: l.senderName,
           createdAt: l.createdAt.toISOString(),
           procedureLabel: l.procedureType ? PROCEDURE_LABEL[l.procedureType] : null,
+          isConsent: l.procedureType === "CONSENT",
+          legalNameRegistered,
         },
       }));
   list.push(...letterItems(true), ...letterItems(false));

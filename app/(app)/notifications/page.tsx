@@ -2,20 +2,27 @@ import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { getNotifications } from "@/lib/notifications";
 import { formatDateTime } from "@/lib/format";
-import { PROCEDURE_LABEL } from "@/lib/letters";
+import { IDENTITY_METHOD_LABEL, PROCEDURE_LABEL } from "@/lib/letters";
 import { sha256 } from "@/lib/letter-proof";
 import { NotificationViewer } from "./NotificationViewer";
 import { LetterComposer } from "./LetterComposer";
 
 type LetterRow = {
   kind: "MESSAGE" | "PROCEDURE";
-  procedureType: "NDA" | null;
+  procedureType: "NDA" | "CONSENT" | null;
   readAt: Date | null;
   completedAt: Date | null;
+  declinedAt: Date | null;
 };
 
 function statusOf(l: LetterRow): { label: string; cls: string } {
   if (l.kind === "PROCEDURE") {
+    if (l.declinedAt) {
+      return { label: `同意しない ${formatDateTime(l.declinedAt)}`, cls: "text-amber-700" };
+    }
+    if (l.procedureType === "CONSENT" && l.completedAt) {
+      return { label: `同意済み ${formatDateTime(l.completedAt)}`, cls: "text-emerald-600" };
+    }
     return l.completedAt
       ? { label: `締結済み ${formatDateTime(l.completedAt)}`, cls: "text-emerald-600" }
       : { label: "未対応", cls: "text-rose-600" };
@@ -40,6 +47,8 @@ type ProofRow = {
   signedBodyHash: string | null;
   signedIp: string | null;
   signedUserAgent: string | null;
+  identityMethod: string | null;
+  agreedItems: number | null;
 };
 
 /** 締結の証跡(手書き署名・日時・本文ハッシュ・IP・ブラウザ) */
@@ -55,8 +64,12 @@ function SignatureProof({ l }: { l: ProofRow }) {
         // eslint-disable-next-line @next/next/no-img-element -- data URL の署名画像
         <img src={src} alt="手書き署名" className="h-20 bg-white rounded border border-gray-200" />
       )}
-      <p>締結日時: {formatDateTime(l.completedAt)}</p>
-      {l.signedName && <p>氏名: {l.signedName}</p>}
+      <p>{l.identityMethod ? "同意日時" : "締結日時"}: {formatDateTime(l.completedAt)}</p>
+      {l.signedName && <p>{l.identityMethod ? "本名" : "氏名"}: {l.signedName}</p>}
+      {l.agreedItems != null && <p>同意した項目: 全{l.agreedItems}項目</p>}
+      {l.identityMethod && (
+        <p>本人確認: {IDENTITY_METHOD_LABEL[l.identityMethod] ?? l.identityMethod}</p>
+      )}
       {l.signedBodyHash && (
         <p className="break-all">
           本文ハッシュ(SHA-256): {l.signedBodyHash}{" "}
@@ -84,6 +97,7 @@ export default async function NotificationsPage() {
       recipientId: user.id,
       OR: [
         { kind: "PROCEDURE", completedAt: { not: null } },
+        { kind: "PROCEDURE", declinedAt: { not: null } },
         { kind: "MESSAGE", readAt: { not: null } },
       ],
     },
@@ -154,6 +168,11 @@ export default async function NotificationsPage() {
                           <td className="py-2 pr-3">{l.title}</td>
                           <td className={`py-2 min-w-48 ${st.cls}`}>
                             {st.label}
+                            {l.declinedAt && l.declineReason && (
+                              <p className="text-xs text-gray-600 whitespace-pre-wrap mt-1">
+                                理由: {l.declineReason}
+                              </p>
+                            )}
                             {l.completedAt && (
                               <details>
                                 <summary className="cursor-pointer text-xs text-gray-500">
@@ -193,6 +212,11 @@ export default async function NotificationsPage() {
                     <div className="whitespace-pre-wrap text-sm text-gray-700 mt-2 max-h-80 overflow-y-auto">
                       {l.body}
                     </div>
+                    {l.declinedAt && l.declineReason && (
+                      <p className="text-xs text-gray-600 whitespace-pre-wrap mt-2">
+                        同意しない理由: {l.declineReason}
+                      </p>
+                    )}
                     <SignatureProof l={l} />
                   </details>
                 </li>

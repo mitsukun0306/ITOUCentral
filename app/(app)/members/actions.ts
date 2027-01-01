@@ -101,3 +101,37 @@ export async function resetPassword(
   revalidatePath("/members");
   return { ok: true };
 }
+
+const legalNameSchema = z.object({
+  id: z.string(),
+  legalName: z.string().trim().max(60, "本名は60文字以内にしてください"),
+});
+
+/** 管理者: メンバーの本名を登録・変更する(同意書の本人確認に使う。空にすると未登録に戻す) */
+export async function setLegalName(
+  _prev: MemberFormState,
+  formData: FormData,
+): Promise<MemberFormState> {
+  const admin = await requireAdmin();
+  const parsed = legalNameSchema.safeParse({
+    id: formData.get("id"),
+    legalName: formData.get("legalName"),
+  });
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "入力エラー" };
+  }
+  const target = await prisma.user.findUnique({ where: { id: parsed.data.id } });
+  if (!target) return { error: "ユーザーが見つかりません" };
+  await prisma.user.update({
+    where: { id: target.id },
+    data: { legalName: parsed.data.legalName || null },
+  });
+  // 監査ログには本名そのものは残さない(ログは本名より広く見られるため)
+  await logAudit(
+    admin,
+    parsed.data.legalName ? "本名を登録" : "本名の登録を削除",
+    target.name,
+  );
+  revalidatePath("/members");
+  return { ok: true };
+}

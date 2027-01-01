@@ -20,6 +20,7 @@ export default async function MembersPage() {
       members={members.map((m) => ({
         id: m.id,
         name: m.name,
+        legalName: m.legalName,
         email: m.email,
         role: m.role,
         active: m.active,
