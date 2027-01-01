@@ -313,7 +313,7 @@ model RouletteSpin {
 /// 開発部の予算の出どころ
 enum BudgetSource {
   MANUAL // 管理者が手入力
-  YORISOI // Yorisoi(家計アプリ)から取得した「生活費を引いた月の余り」
+  YORISOI // Yorisoi(家計アプリ)から取得した「開発部に回せるお金」(使える残り − これからの生活費の予想)
 }
 
 /// 開発部の月次予算(報酬に使える上限額)。Yorisoi からは金額だけを受け取り、収入や明細は持たない
