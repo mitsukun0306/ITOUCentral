@@ -4,7 +4,7 @@ import { z } from "zod";
 /**
  * 開発部の予算の元になる金額を Yorisoi(家計アプリ)から受け取る。
  *
- * 受け取るのは、今の期間の「収入 − 固定費」の金額だけ(生活費は引かれていない)。収入・支出の明細や口座の情報は受け取らない。
+ * 受け取るのは「生活費を引いた月の余り」(直前に終わった期間の 収入 − 固定費 − 生活費)の金額だけ。収入・支出の明細や口座の情報は受け取らない。
  * 取得先を差し替えられるよう、URL と合言葉は環境変数で決める:
  *   YORISOI_FUNDS_URL   … 金額を返す URL(GET)
  *   YORISOI_FUNDS_TOKEN … その URL 専用の合言葉(Authorization: Bearer で送る)
@@ -21,7 +21,7 @@ const responseSchema = z.object({
 });
 
 export type FundsResult =
-  | { ok: true; amount: number; note: string | null }
+  | { ok: true; amount: number; note: string | null; deficit: boolean }
   | { ok: false; error: string };
 
 export function yorisoiConfigured(): boolean {
@@ -72,13 +72,14 @@ export async function fetchYorisoiFunds(): Promise<FundsResult> {
       error: `Yorisoi ではまだ計算できません${d.reason ? `(${d.reason})` : ""}。`,
     };
   }
-  // 固定費が収入を上回るときは、開発部に回せるお金は 0 円として扱う
+  // 余りがマイナス(赤字)の期間は、開発部に回せるお金は 0 円として扱う
   const amount = Math.max(0, d.amount);
   const period = d.from && d.to ? `対象期間 ${d.from}〜${d.to}` : null;
-  const deficit = d.amount < 0 ? "固定費が収入を上回るため 0 円" : null;
+  const deficit = d.amount < 0 ? "Yorisoi 上は赤字のため 0 円" : null;
   return {
     ok: true,
     amount,
     note: [period, deficit].filter(Boolean).join(" / ") || null,
+    deficit: d.amount < 0,
   };
 }
