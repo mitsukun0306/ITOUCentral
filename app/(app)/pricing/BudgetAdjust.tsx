@@ -126,7 +126,7 @@ export function BudgetAdjust({
                         {r.deadline && (
                           <span className="text-xs text-amber-700">
                             仕事は終わっています。{jpDate(r.deadline)}
-                            までに支払う必要があります(受け取りから60日以内)。
+                            までに支払う必要があります(受け取りから60日以内)。すでに本人に伝えた支払日がある場合は、この日より前でも、その支払日を過ぎると支払いの遅れになります。
                           </span>
                         )}
                         <button
@@ -139,7 +139,7 @@ export function BudgetAdjust({
                           }
                           className="rounded-lg border border-gray-300 bg-white px-3 py-1 text-xs font-medium hover:bg-gray-50 disabled:opacity-50"
                         >
-                          期限内に払えるので {nextLabel} に回す
+                          支払日を確認したうえで {nextLabel} に回す
                         </button>
                       </div>
                     )}
@@ -203,7 +203,7 @@ export function BudgetAdjust({
                   : `未完了タスク ${bulk.length}件を ${nextLabel} に回す`}
               </button>
               <p className="text-xs text-gray-500">
-                報酬の金額は変わりません。担当者がいるタスクは、支給月が変わることをおてがみBOXで本人に知らせます。元に戻すときは、タスク画面で支給月を変更してください。
+                報酬の金額は変わりません。担当者にすでに支払日を伝えているタスクは、その支払日を過ぎないか確認してください(従業員がいる発注者は、決めた支払日を過ぎるとフリーランス法の支払遅延になります)。担当者がいるタスクは、支給月が変わることをおてがみBOXで本人に知らせます。元に戻すときは、タスク画面で支給月を変更してください。
                 {finished.length > 0 &&
                   " 完了分は支払いの期限があるため、まとめては回しません。上の一覧から1件ずつ回せます。"}
               </p>
