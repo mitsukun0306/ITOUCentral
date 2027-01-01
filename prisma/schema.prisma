@@ -66,6 +66,7 @@ model User {
   letters       Letter[]
   rouletteSpins RouletteSpin[]
   payoutChanges PayoutChangeRequest[]
+  taskDeclines  TaskDecline[]
 }
 
 /// タスク(成果報酬の元データ)
@@ -102,6 +103,7 @@ model Task {
 
   installments  TaskInstallment[]
   payoutChanges PayoutChangeRequest[]
+  declines      TaskDecline[]
 
   @@index([assigneeId])
   @@index([status])
@@ -400,4 +402,19 @@ model PayoutChangeRequest {
 
   @@index([userId, status])
   @@index([taskId])
+}
+
+/// タスクの依頼を断った記録。メンバーが着手前(未着手)に断ると作られ、タスクは担当者なしに戻る
+model TaskDecline {
+  id        String   @id @default(cuid())
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userName  String // 断った時点の名前
+  reason    String? // 本人が書いた理由(任意)
+  createdAt DateTime @default(now())
+
+  @@index([taskId, createdAt])
+  @@index([userId])
 }
