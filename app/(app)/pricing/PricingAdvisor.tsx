@@ -129,7 +129,7 @@ export function PricingAdvisor({
     : 0;
 
   return (
-    <div className="space-y-5 max-w-4xl">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">料金提案AI</h1>

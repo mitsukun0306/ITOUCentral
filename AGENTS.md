@@ -19,6 +19,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 - 認証は `lib/auth.ts` の `requireUser()` / `getSessionUser()`。管理者チェックは各 action 内で `role === "ADMIN"` を確認。
 - 給与計算は `lib/payroll.ts` に集約(`computePayroll`, `taskAmount`)。方式は `PayrollMethod`。
 - 料金提案AI は `lib/pricing.ts`(純粋関数・AI の出力の検証)/ `lib/pricing-ai.ts`(Claude 呼び出し)/ `lib/funds.ts`(Yorisoi から金額だけ取得)。AI の金額は必ず `normalizeProposal` を通す。
+- 予算に合わせた自動調整は `lib/budget-adjust.ts`(純粋関数)/ `lib/budget-adjust-data.ts`。報酬の金額は変えず、支給月(`payoutYear/Month`)を翌月に回す。完了分は支払期限(受領から60日)があるため一括では回さない。
 - 金額は整数(円)で保持。表示は `lib/format.ts` の `yen()`。
 - 認証必須ページは `app/(app)/` 配下(レイアウトで未ログインをリダイレクト)。
 
