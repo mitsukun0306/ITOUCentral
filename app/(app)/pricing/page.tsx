@@ -7,7 +7,7 @@ import { yorisoiConfigured } from "@/lib/funds";
 import { pricingAiConfigured } from "@/lib/pricing-ai";
 import { loadPricingPicture } from "@/lib/pricing-data";
 import type { ProposalItem } from "@/lib/pricing";
-import { loadBudgetDefer } from "@/lib/budget-adjust-data";
+import { listPayoutChanges, loadBudgetDefer } from "@/lib/budget-adjust-data";
 import { PricingAdvisor } from "./PricingAdvisor";
 import { BudgetAdjust } from "./BudgetAdjust";
 
@@ -26,9 +26,10 @@ export default async function PricingPage({
   const year = Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : now.year;
   const month = Number.isInteger(m) && m >= 1 && m <= 12 ? m : now.month;
 
-  const [picture, adjust, latest] = await Promise.all([
+  const [picture, adjust, requests, latest] = await Promise.all([
     loadPricingPicture(year, month),
     loadBudgetDefer(year, month),
+    listPayoutChanges(),
     prisma.pricingProposal.findFirst({
       where: { year, month },
       orderBy: { createdAt: "desc" },
@@ -83,7 +84,7 @@ export default async function PricingPage({
         }
       }
     />
-    <BudgetAdjust year={year} month={month} view={adjust} />
+    <BudgetAdjust year={year} month={month} view={adjust} requests={requests} />
     </div>
   );
 }

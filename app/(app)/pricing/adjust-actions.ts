@@ -6,8 +6,18 @@ import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import type { SessionUser } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
-import { yen } from "@/lib/format";
-import { loadBudgetDefer, type DeferRow } from "@/lib/budget-adjust-data";
+import { jstMidnight } from "@/lib/format";
+import { loadBudgetDefer } from "@/lib/budget-adjust-data";
+import {
+  confirmedAmong,
+  describeChange,
+  equalSplit,
+  isFinished,
+  payoutBasis,
+  ymLabel,
+} from "@/lib/payout-change";
+import type { YearMonth } from "@/lib/payroll";
+import type { Task } from "@/lib/generated/prisma";
 import type { PricingState } from "./actions";
 
 const monthSchema = z.object({
@@ -21,72 +31,100 @@ function refresh() {
   }
 }
 
+async function requireAdmin(): Promise<SessionUser | null> {
+  const user = await requireUser();
+  return user.role === "ADMIN" ? user : null;
+}
+
+type Outcome = { done: "applied" | "asked" | "same" } | { error: string };
+
 /**
- * タスクの支給月を翌月に変え、担当者がいればおてがみBOXで知らせる。
- * 金額は変えない。計算のあとに状態が変わったタスクは触らずに false を返す。
+ * タスクの先送り。担当者がいなければその場で支給月(と期限)を変える。
+ * 担当者がいれば、本人への「お願い」を作る(承諾されるまで何も変えない)。
  */
-async function deferRows(
+async function defer(
   admin: SessionUser,
-  rows: DeferRow[],
-  from: { year: number; month: number },
-  to: { year: number; month: number },
-): Promise<number> {
-  const moved: DeferRow[] = [];
-  for (const row of rows) {
-    const finished = row.tier === "FINISHED";
-    const res = await prisma.task.updateMany({
-      where: {
-        id: row.taskId,
-        assigneeId: row.assigneeId,
-        status: { in: finished ? ["REVIEW", "DONE"] : ["TODO", "IN_PROGRESS"] },
-      },
-      data: { payoutYear: to.year, payoutMonth: to.month },
+  task: Task,
+  to: YearMonth,
+  newDueDate: Date | null,
+): Promise<Outcome> {
+  const { amount, base } = payoutBasis(task);
+  if (to.year * 12 + to.month <= base.year * 12 + base.month) {
+    return { error: "先送りする月は、今の支給月より後にしてください" };
+  }
+  const due = isFinished(task) ? null : newDueDate;
+
+  if (task.assigneeId === null) {
+    await prisma.task.update({
+      where: { id: task.id },
+      data: { payoutYear: to.year, payoutMonth: to.month, ...(due ? { dueDate: due } : {}) },
     });
-    if (res.count === 0) continue;
-    moved.push(row);
     await logAudit(
       admin,
-      "タスクの支給月を延期(予算に合わせた自動調整)",
-      `${row.title}(${yen(row.pay)}): ${from.year}年${from.month}月 → ${to.year}年${to.month}月`,
+      "タスクを先送り(担当者なし)",
+      `${task.title}: ${ymLabel(base)} → ${ymLabel(to)}`,
     );
+    return { done: "applied" };
   }
 
-  // 支払いの時期が変わることを、本人に知らせる(担当者ごとに1通)
-  const byUser = new Map<string, DeferRow[]>();
-  for (const r of moved) {
-    if (r.assigneeId) byUser.set(r.assigneeId, [...(byUser.get(r.assigneeId) ?? []), r]);
+  const locked = await confirmedAmong(task.assigneeId, [base, to]);
+  if (locked.length > 0) {
+    return { error: `${locked.map(ymLabel).join("・")}の給与は確定済みのため、変更できません` };
   }
-  if (byUser.size > 0) {
-    await prisma.letter.createMany({
-      data: [...byUser].map(([recipientId, list]) => ({
-        recipientId,
-        senderId: admin.id,
-        senderName: admin.name,
-        kind: "MESSAGE" as const,
-        title: `報酬の支給月の変更のお知らせ(${to.year}年${to.month}月分へ)`,
-        body: [
-          `開発部の${from.year}年${from.month}月の予算の都合により、次のタスクの報酬を${to.year}年${to.month}月分の給与でお支払いします。報酬の金額は変わりません。`,
-          "",
-          ...list.map((r) => `・${r.title}(${yen(r.pay)})`),
-          "",
-          "ご不明な点や、支払いの時期について困ることがあれば、管理者までお知らせください。",
-        ].join("\n"),
-      })),
-    });
-  }
-  return moved.length;
+  const same = await prisma.payoutChangeRequest.findFirst({
+    where: {
+      taskId: task.id,
+      userId: task.assigneeId,
+      status: "PENDING",
+      kind: "DEFER",
+      amount,
+      toYear: to.year,
+      toMonth: to.month,
+      newDueDate: due,
+    },
+  });
+  if (same) return { done: "same" };
+  const data = {
+    taskId: task.id,
+    userId: task.assigneeId,
+    kind: "DEFER" as const,
+    amount,
+    fromYear: base.year,
+    fromMonth: base.month,
+    toYear: to.year,
+    toMonth: to.month,
+    newDueDate: due,
+    createdById: admin.id,
+  };
+  await replacePending(task.id, data);
+  await logAudit(admin, "先送りをお願い", `${task.title}: ${describeChange({ ...data, parts: null })}`);
+  return { done: "asked" };
+}
+
+/** 同じタスクの返事待ちのお願いを取り下げて、新しいお願いに置き換える */
+async function replacePending(
+  taskId: string,
+  data: Parameters<typeof prisma.payoutChangeRequest.create>[0]["data"],
+) {
+  await prisma.$transaction([
+    prisma.payoutChangeRequest.updateMany({
+      where: { taskId, status: "PENDING" },
+      data: { status: "CANCELED", decidedAt: new Date() },
+    }),
+    prisma.payoutChangeRequest.create({ data }),
+  ]);
 }
 
 /**
- * 予算に合わせた調整を実行する: 案で「翌月に回す」とされた未完了タスクの支給月を翌月にする。
- * 完了分は支払いの期限があるため、ここではまとめて回さない(deferFinishedTask で1件ずつ)。
+ * 予算に合わせた調整を実行する: 案で「翌月に回す」とされたタスクを先送りする。
+ * 担当者がいないタスクはその場で変更し、担当者がいるタスクは本人に承諾をお願いする。
  */
 export async function runBudgetDefer(
   _prev: PricingState,
   formData: FormData,
 ): Promise<PricingState> {
-  const admin = await requireUser();
-  if (admin.role !== "ADMIN") return { error: "権限がありません" };
+  const admin = await requireAdmin();
+  if (!admin) return { error: "権限がありません" };
   const parsed = monthSchema.safeParse({
     year: formData.get("year"),
     month: formData.get("month"),
@@ -96,38 +134,120 @@ export async function runBudgetDefer(
 
   const view = await loadBudgetDefer(year, month);
   if (view.budget === null) return { error: "先にこの月の予算を設定してください" };
-  const targets = view.rows.filter((r) => r.defer && r.tier !== "FINISHED");
-  if (targets.length === 0) return { ok: "まとめて回せる未完了タスクはありません。" };
+  const targets = view.rows.filter((r) => r.defer);
 
-  const count = await deferRows(admin, targets, { year, month }, view.next);
+  let applied = 0;
+  let asked = 0;
+  for (const row of targets) {
+    const task = await prisma.task.findUnique({ where: { id: row.taskId } });
+    // 計算のあとに担当者が変わったタスクは触らない
+    if (!task || task.assigneeId !== row.assigneeId) continue;
+    const to = { year: view.next.year, month: view.next.month };
+    const res = await defer(admin, task, to, null);
+    if ("done" in res && res.done === "applied") applied++;
+    if ("done" in res && res.done === "asked") asked++;
+  }
   refresh();
+  const parts = [
+    applied > 0 && `担当者がいないタスク ${applied}件を ${ymLabel(view.next)} に先送りしました`,
+    asked > 0 && `${asked}件について、本人に先送りの承諾をお願いしました`,
+  ].filter(Boolean);
   return {
-    ok: `${count}件のタスクの支給月を ${view.next.year}年${view.next.month}月 に変更しました。金額は変えていません。`,
+    ok: parts.length > 0 ? `${parts.join("。")}。` : "新しく変更・お願いするものはありませんでした。",
   };
 }
 
-/** 完了分(完了申請中・完了済み)のタスク1件の支給月を、翌月に回す */
-export async function deferFinishedTask(
-  year: number,
-  month: number,
+/** タスク1件の先送り(管理者が月と、未完了なら新しい期限を指定) */
+export async function requestDefer(
   taskId: string,
+  toYear: number,
+  toMonth: number,
+  newDue: string | null,
 ): Promise<PricingState> {
-  const admin = await requireUser();
-  if (admin.role !== "ADMIN") return { error: "権限がありません" };
-  if (!monthSchema.safeParse({ year, month }).success) {
-    return { error: "対象の月が正しくありません" };
+  const admin = await requireAdmin();
+  if (!admin) return { error: "権限がありません" };
+  if (!monthSchema.safeParse({ year: toYear, month: toMonth }).success) {
+    return { error: "先送りする月が正しくありません" };
   }
-
-  const view = await loadBudgetDefer(year, month);
-  const row = view.rows.find((r) => r.taskId === taskId);
-  if (!row || row.tier !== "FINISHED" || !row.defer) {
-    return { error: "このタスクは、いまは回す対象ではありません。画面を開き直してください" };
+  if (newDue !== null && !/^\d{4}-\d{2}-\d{2}$/.test(newDue)) {
+    return { error: "期限の日付が正しくありません" };
   }
-  if (row.blocked) return { error: row.blocked };
+  const task = await prisma.task.findUnique({ where: { id: taskId } });
+  if (!task) return { error: "タスクが見つかりません" };
 
-  const count = await deferRows(admin, [row], { year, month }, view.next);
+  const res = await defer(
+    admin,
+    task,
+    { year: toYear, month: toMonth },
+    newDue ? jstMidnight(newDue) : null,
+  );
+  if ("error" in res) return res;
   refresh();
-  return count > 0
-    ? { ok: `「${row.title}」の支給月を ${view.next.year}年${view.next.month}月 に変更しました。` }
-    : { error: "タスクの状態が変わったため、変更しませんでした" };
+  return {
+    ok:
+      res.done === "applied"
+        ? "先送りしました(担当者がいないため、そのまま変更しました)。"
+        : res.done === "same"
+          ? "同じ内容のお願いが、すでに返事待ちです。"
+          : "本人に先送りの承諾をお願いしました。承諾されるまでは元のままです。",
+  };
+}
+
+/** 完了分のタスク1件の報酬を、合計は変えずに count 回(毎月)に分けて払うお願い */
+export async function requestSplit(taskId: string, count: number): Promise<PricingState> {
+  const admin = await requireAdmin();
+  if (!admin) return { error: "権限がありません" };
+  if (!Number.isInteger(count) || count < 2 || count > 12) {
+    return { error: "分ける回数は 2〜12 回で指定してください" };
+  }
+  const task = await prisma.task.findUnique({ where: { id: taskId } });
+  if (!task) return { error: "タスクが見つかりません" };
+  if (!isFinished(task)) {
+    return { error: "分割できるのは、完了した(完了申請中の)タスクだけです。未完了のタスクは先送りを使ってください" };
+  }
+  if (task.assigneeId === null) return { error: "担当者がいないタスクは分割できません" };
+
+  const { amount, base } = payoutBasis(task);
+  if (amount < count) return { error: "報酬額が小さすぎて、この回数には分けられません" };
+  const { later } = equalSplit(amount, base, count);
+  const locked = await confirmedAmong(task.assigneeId, [base, ...later]);
+  if (locked.length > 0) {
+    return { error: `${locked.map(ymLabel).join("・")}の給与は確定済みのため、変更できません` };
+  }
+  const data = {
+    taskId: task.id,
+    userId: task.assigneeId,
+    kind: "SPLIT" as const,
+    amount,
+    fromYear: base.year,
+    fromMonth: base.month,
+    parts: later,
+    createdById: admin.id,
+  };
+  await replacePending(task.id, data);
+  await logAudit(
+    admin,
+    "分割払いをお願い",
+    `${task.title}: ${describeChange({ ...data, toYear: null, toMonth: null })}`,
+  );
+  refresh();
+  return { ok: "本人に分割払いの承諾をお願いしました。承諾されるまでは元のままです。" };
+}
+
+/** 返事待ちのお願いを取り下げる */
+export async function withdrawPayoutChange(id: string): Promise<PricingState> {
+  const admin = await requireAdmin();
+  if (!admin) return { error: "権限がありません" };
+  const req = await prisma.payoutChangeRequest.findUnique({
+    where: { id },
+    include: { task: { select: { title: true } } },
+  });
+  if (!req || req.status !== "PENDING") return { error: "返事待ちのお願いが見つかりません" };
+  await prisma.payoutChangeRequest.update({
+    where: { id },
+    data: { status: "CANCELED", decidedAt: new Date() },
+  });
+  await logAudit(admin, "支払いの変更のお願いを取り下げ", req.task.title);
+  refresh();
+  return { ok: "お願いを取り下げました" };
 }

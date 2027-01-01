@@ -1,12 +1,14 @@
 import "server-only";
 import { prisma } from "@/lib/db";
-import { jstYearMonth } from "@/lib/format";
+import { formatDate, formatDateTime, jstYearMonth } from "@/lib/format";
 import {
   computePayroll,
   getSetting,
   memberMonthlyPayout,
+  payoutSchedule,
   taskPayable,
 } from "@/lib/payroll";
+import { describeChange } from "@/lib/payout-change";
 import { expectedPayoutMonth } from "@/lib/pricing";
 import { loadPricingPicture } from "@/lib/pricing-data";
 import { taskAmount } from "@/lib/reward";
@@ -32,6 +34,10 @@ export type DeferRow = {
   deadline: string | null;
   /** 回せない理由(回せるなら null) */
   blocked: string | null;
+  /** すでに分割払いになっているか(pay はこの月に払う1回目の額) */
+  split: boolean;
+  /** 返事待ちのお願い */
+  pending: { id: string; text: string } | null;
 };
 
 export type BudgetDeferView = {
@@ -54,9 +60,6 @@ export type BudgetDeferView = {
   };
 };
 
-const ymd = (year: number, month: number, day: number) =>
-  `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-
 /** 指定月の「支給月を翌月に回す案」を、今の記録から計算する(保存はしない) */
 export async function loadBudgetDefer(
   year: number,
@@ -71,6 +74,7 @@ export async function loadBudgetDefer(
       prisma.user.findMany({ where: { active: true }, select: { id: true } }),
       prisma.task.findMany({
         where: { status: { in: ["TODO", "IN_PROGRESS", "REVIEW"] } },
+        include: { installments: true },
       }),
       loadPricingPicture(to.year, to.month),
       prisma.payroll.findMany({
@@ -82,6 +86,9 @@ export async function loadBudgetDefer(
 
   let fixed = 0;
   const done: Task[] = [];
+  // この月に払う額(分割払いなら1回目の額)
+  const payOf = new Map<string, number>();
+  const splitIds = new Set<string>();
   for (const m of members) {
     const payout = await memberMonthlyPayout(
       m.id,
@@ -94,9 +101,24 @@ export async function loadBudgetDefer(
       fixed += payout.total;
       continue;
     }
-    const { amount, tasks } = await computePayroll(m.id, year, month, payout.method);
-    fixed += payout.total - amount; // 食事補助・経費精算・特別支給
-    done.push(...tasks);
+    const { lines } = await computePayroll(m.id, year, month, payout.method);
+    let movable = 0;
+    for (const { task, part } of lines) {
+      // 分割払いの2回目以降は、本人と約束した月なので動かさない
+      if (part.index > 1) continue;
+      movable += part.amount;
+      done.push(task);
+      payOf.set(task.id, part.amount);
+      if (part.count > 1) splitIds.add(task.id);
+    }
+    fixed += payout.total - movable; // 食事補助・経費精算・特別支給・分割の2回目以降
+  }
+  // 完了申請中のタスクも、分割していれば1回目の額だけを数える
+  for (const t of unfinished) {
+    if (t.status !== "REVIEW" || t.installments.length === 0) continue;
+    const base = expectedPayoutMonth(t, now);
+    payOf.set(t.id, payoutSchedule(taskPayable(t), base, t.installments)[0].amount);
+    splitIds.add(t.id);
   }
 
   const inMonth = (t: Task) => {
@@ -119,16 +141,24 @@ export async function loadBudgetDefer(
     select: { id: true, name: true },
   });
   const nameOf = new Map(names.map((u) => [u.id, u.name]));
+  const requests = await prisma.payoutChangeRequest.findMany({
+    where: { taskId: { in: all.map((t) => t.id) }, status: { in: ["PENDING", "DECLINED"] } },
+    orderBy: { createdAt: "desc" },
+  });
+  // 直近のお願い(担当者が変わっていたら、前の担当者へのお願いは数えない)
+  const latest = (t: Task) =>
+    requests.find((q) => q.taskId === t.id && q.userId === t.assigneeId) ?? null;
 
   const base = all.map((t) => {
     const finished = isFinished(t);
     const got = finished ? received(t) : null;
     const deadline = got ? payDeadline(got) : null;
+    const req = latest(t);
     let blocked: string | null = null;
     if (t.assigneeId && nextLocked.has(t.assigneeId)) {
       blocked = `${to.year}年${to.month}月の給与が確定済みのため、回せません`;
-    } else if (deadline && deadline < ymd(to.year, to.month, 1)) {
-      blocked = "支払いの期限を過ぎてしまうため、回せません";
+    } else if (req?.status === "DECLINED" && req.kind === "DEFER") {
+      blocked = "本人が先送りを承諾しなかったため、自動では選びません";
     }
     return {
       taskId: t.id,
@@ -138,7 +168,10 @@ export async function loadBudgetDefer(
         : t.assigneeId
           ? "OPEN_ASSIGNED"
           : "OPEN_UNASSIGNED") as DeferTier,
-      pay: finished ? taskPayable(t) : taskAmount(t),
+      pay: payOf.get(t.id) ?? (finished ? taskPayable(t) : taskAmount(t)),
+      split: splitIds.has(t.id),
+      pending:
+        req?.status === "PENDING" ? { id: req.id, text: describeChange(req) } : null,
       assigneeId: t.assigneeId,
       assigneeName: t.assigneeId ? (nameOf.get(t.assigneeId) ?? null) : null,
       deadline,
@@ -184,4 +217,45 @@ export async function loadBudgetDefer(
     rows: base.map((r) => ({ ...r, defer: deferIds.has(r.taskId) })),
     next,
   };
+}
+
+export type PayoutChangeItem = {
+  id: string;
+  title: string;
+  userName: string;
+  text: string;
+  status: "PENDING" | "AGREED" | "DECLINED" | "CANCELED";
+  createdAt: string;
+  decidedAt: string | null;
+  /** DEFER で期限も変えるとき */
+  newDueDate: string | null;
+};
+
+/**
+ * 支払いの変更のお願いの一覧(新しい順)。userId を渡すとその人あてだけ。
+ * 承諾した内容と日時を、管理者と本人の両方があとから見られるようにする。
+ */
+export async function listPayoutChanges(
+  userId?: string,
+  take = 20,
+): Promise<PayoutChangeItem[]> {
+  const list = await prisma.payoutChangeRequest.findMany({
+    where: userId ? { userId } : {},
+    include: {
+      task: { select: { title: true } },
+      user: { select: { name: true } },
+    },
+    orderBy: { createdAt: "desc" },
+    take,
+  });
+  return list.map((r) => ({
+    id: r.id,
+    title: r.task.title,
+    userName: r.user.name,
+    text: describeChange(r),
+    status: r.status,
+    createdAt: formatDateTime(r.createdAt),
+    decidedAt: r.decidedAt ? formatDateTime(r.decidedAt) : null,
+    newDueDate: r.newDueDate ? formatDate(r.newDueDate) : null,
+  }));
 }

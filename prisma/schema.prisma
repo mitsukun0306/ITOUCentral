@@ -65,6 +65,7 @@ model User {
   deductions    PayrollDeduction[]
   letters       Letter[]
   rouletteSpins RouletteSpin[]
+  payoutChanges PayoutChangeRequest[]
 }
 
 /// タスク(成果報酬の元データ)
@@ -98,6 +99,9 @@ model Task {
   completedAt DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+
+  installments  TaskInstallment[]
+  payoutChanges PayoutChangeRequest[]
 
   @@index([assigneeId])
   @@index([status])
@@ -344,4 +348,56 @@ model PricingProposal {
   createdAt   DateTime @default(now())
 
   @@index([year, month, createdAt])
+}
+
+/// 分割払いの2回目以降。タスクの報酬(実支給額)のうち、この額を指定の月の給与で払う。
+/// 残り(1回目)は、もとの支給月(支給月の指定、なければ完了月)に払う。
+model TaskInstallment {
+  id        String   @id @default(cuid())
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  year      Int
+  month     Int
+  amount    Int // この月に払う額(円)
+  createdAt DateTime @default(now())
+
+  @@index([taskId])
+  @@index([year, month])
+}
+
+/// 支払いの変更のお願いの種類
+enum PayoutChangeKind {
+  DEFER // 先送り(支給月を後の月に移す。未完了なら期限も移せる)
+  SPLIT // 分割(合計額は変えずに、複数の月に分けて払う)
+}
+
+enum PayoutChangeStatus {
+  PENDING // 本人の返事待ち
+  AGREED // 本人が承諾し、反映した
+  DECLINED // 本人が承諾しなかった(元のまま)
+  CANCELED // 管理者が取り下げた、または前提(金額・担当者・確定状況)が変わって無効になった
+}
+
+/// 支払いの時期の変更(先送り・分割)のお願い。管理者が作り、担当メンバーが承諾した分だけ反映する
+model PayoutChangeRequest {
+  id          String             @id @default(cuid())
+  taskId      String
+  task        Task               @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId      String // お願いの相手(作成時点の担当者)
+  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind        PayoutChangeKind
+  status      PayoutChangeStatus @default(PENDING)
+  amount      Int // お願いした時点の報酬額(円)。変わっていたら無効にする
+  fromYear    Int // お願いした時点の支給月
+  fromMonth   Int
+  toYear      Int? // DEFER: 移す先の支給月
+  toMonth     Int?
+  newDueDate  DateTime? // DEFER: 未完了タスクの新しい期限(変えないなら null)
+  parts       Json? // SPLIT: 2回目以降 [{ year, month, amount }]
+  createdById String?
+  createdAt   DateTime           @default(now())
+  decidedAt   DateTime?
+
+  @@index([userId, status])
+  @@index([taskId])
 }

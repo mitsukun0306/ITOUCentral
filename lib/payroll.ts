@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { toJstDateInput } from "@/lib/format";
+import { jstYearMonth, toJstDateInput } from "@/lib/format";
 import { taskAmount, type RewardTask } from "@/lib/reward";
 
 export {
@@ -148,9 +148,65 @@ export function monthRange(year: number, month: number): [Date, Date] {
   return [start, end];
 }
 
+export type YearMonth = { year: number; month: number };
+
+const ymKey = (m: YearMonth) => m.year * 12 + m.month;
+
+/** 1タスクの、ある月に払う分 */
+export type PayoutPart = YearMonth & {
+  amount: number;
+  /** 何回目か(1 = もとの支給月に払う分)と、全部で何回か。分割していなければ 1/1 */
+  index: number;
+  count: number;
+};
+
+/**
+ * タスクの報酬(実支給額 payable)を、どの月にいくら払うか。
+ * - 分割していなければ、もとの支給月(base)に全額
+ * - 分割していれば、2回目以降(installments)を指定の月に、残りを base に払う。
+ *   base より前の月が指定されていたら base に寄せる(完了が遅れた場合など)
+ * - 遅延減額で payable が 2回目以降の合計を下回るときは、1回目を 0 にし、後ろの回から減らす
+ */
+export function payoutSchedule(
+  payable: number,
+  base: YearMonth,
+  installments: (YearMonth & { amount: number })[],
+): PayoutPart[] {
+  const later = [...installments].sort((a, b) => ymKey(a) - ymKey(b));
+  const count = later.length + 1;
+  let rest = Math.max(0, payable);
+  const laterTotal = later.reduce((s, i) => s + i.amount, 0);
+  const first = Math.max(0, rest - laterTotal);
+  rest -= first;
+  const parts: PayoutPart[] = [{ ...base, amount: first, index: 1, count }];
+  later.forEach((i, n) => {
+    const amount = Math.min(i.amount, rest);
+    rest -= amount;
+    const at = ymKey(i) < ymKey(base) ? base : { year: i.year, month: i.month };
+    parts.push({ ...at, amount, index: n + 2, count });
+  });
+  return parts;
+}
+
+/** 完了タスクの、もとの支給月(支給月の指定、なければ完了月) */
+export function basePayoutMonth(task: {
+  payoutYear: number | null;
+  payoutMonth: number | null;
+  completedAt: Date | null;
+}): YearMonth {
+  if (task.payoutYear != null && task.payoutMonth != null) {
+    return { year: task.payoutYear, month: task.payoutMonth };
+  }
+  return jstYearMonth(task.completedAt ?? new Date());
+}
+
+/** 給与の1行: あるタスクの、その月に払う分 */
+export type PayrollLine = { task: Task; part: PayoutPart };
+
 /**
  * 指定ユーザー・年月の成果報酬を、完了タスクから自動集計。
  * 各タスクはそれぞれの報酬方式(固定報酬 / 手付金 + 単価 × 成果量)で計算し合算する。
+ * 分割払いのタスクは、その月に払う分だけを数える(lines に内訳)。
  * MONTHLY_MANUAL の場合は 0(手入力運用)。
  */
 export async function computePayroll(
@@ -158,13 +214,13 @@ export async function computePayroll(
   year: number,
   month: number,
   method: PayrollMethod,
-): Promise<{ amount: number; tasks: Task[] }> {
+): Promise<{ amount: number; tasks: Task[]; lines: PayrollLine[] }> {
   if (method === "MONTHLY_MANUAL") {
-    return { amount: 0, tasks: [] };
+    return { amount: 0, tasks: [], lines: [] };
   }
 
   const [start, end] = monthRange(year, month);
-  const tasks = await prisma.task.findMany({
+  const found = await prisma.task.findMany({
     where: {
       assigneeId: userId,
       status: "DONE",
@@ -173,13 +229,23 @@ export async function computePayroll(
         { payoutYear: year, payoutMonth: month },
         // 支給月未指定のタスクは完了月で計上
         { payoutMonth: null, completedAt: { gte: start, lt: end } },
+        // 分割払いのタスク(この月に払う分があるかは下で判定)
+        { installments: { some: {} } },
       ],
     },
+    include: { installments: true },
     orderBy: { completedAt: "asc" },
   });
 
-  const amount = tasks.reduce((sum, t) => sum + taskPayable(t), 0);
-  return { amount, tasks };
+  const lines: PayrollLine[] = [];
+  for (const { installments, ...task } of found) {
+    const parts = payoutSchedule(taskPayable(task), basePayoutMonth(task), installments);
+    for (const part of parts) {
+      if (part.year === year && part.month === month) lines.push({ task, part });
+    }
+  }
+  const amount = lines.reduce((sum, l) => sum + l.part.amount, 0);
+  return { amount, tasks: [...new Set(lines.map((l) => l.task))], lines };
 }
 
 /** 全体設定を取得(なければ作成) */
