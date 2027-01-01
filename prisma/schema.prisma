@@ -341,6 +341,7 @@ model Letter {
   agreedItems     Int? // 同意書: 同意した項目の数(全項目)
   declinedAt      DateTime? // 同意書: 「同意しない」を選んだ日時
   declineReason   String? // 同意書: 同意しない理由(任意)
+  withdrawnAt     DateTime? // 同意書: 管理者が送り直したために取り下げた日時(回答できなくなる。記録は残す)
   createdAt       DateTime       @default(now())
 
   @@index([recipientId, createdAt])

@@ -59,7 +59,7 @@ export async function getNotifications(
     where: {
       recipientId: user.id,
       OR: [
-        { kind: "PROCEDURE", completedAt: null, declinedAt: null },
+        { kind: "PROCEDURE", completedAt: null, declinedAt: null, withdrawnAt: null },
         { kind: "MESSAGE", readAt: null },
       ],
     },

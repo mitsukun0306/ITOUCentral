@@ -3,6 +3,8 @@
 import { useActionState, useEffect, useRef, useState } from "react";
 import {
   LETTER_TEMPLATES,
+  RECIPIENT_ALL_MEMBERS,
+  RECIPIENT_PENDING_CONSENT,
   ndaTemplate,
   newYearConsentTemplate,
   parseConsent,
@@ -10,16 +12,16 @@ import {
 } from "@/lib/letters";
 import { sendLetter, type LetterFormState } from "./actions";
 
-const ALL_MEMBERS = "__ALL_MEMBERS__";
+const ALL_MEMBERS = RECIPIENT_ALL_MEMBERS;
 
-function defaults(t: LetterTemplateValue, companyName: string) {
+function defaults(t: LetterTemplateValue, companyName: string, advanceFeeEnabled: boolean) {
   if (t === "NDA") {
     return { title: "秘密保持契約(NDA)締結のお願い", body: ndaTemplate(companyName) };
   }
   if (t === "CONSENT") {
     return {
       title: "2027年1月からの変更点についての同意のお願い",
-      body: newYearConsentTemplate(companyName),
+      body: newYearConsentTemplate(companyName, { advanceFeeEnabled }),
     };
   }
   return { title: "", body: "" };
@@ -29,10 +31,19 @@ function defaults(t: LetterTemplateValue, companyName: string) {
 export function LetterComposer({
   users,
   companyName,
+  advanceFeeEnabled,
+  pendingConsentCount,
 }: {
   users: { id: string; name: string; role: string }[];
   companyName: string;
+  /** 前払いの手数料の設定(同意書の雛形の第4項をこれに合わせる) */
+  advanceFeeEnabled: boolean;
+  /** 同意書が未対応(同意も「同意しない」もまだ)の人数 */
+  pendingConsentCount: number;
 }) {
+  const [recipient, setRecipient] = useState<string>(ALL_MEMBERS);
+  // 同意書の第4項を「手数料あり」で書くか。初期値は今の設定
+  const [feeTerms, setFeeTerms] = useState(advanceFeeEnabled);
   const [template, setTemplate] = useState<LetterTemplateValue>("MESSAGE");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -46,15 +57,16 @@ export function LetterComposer({
   useEffect(() => {
     if (state.ok && lastOk.current !== state) {
       lastOk.current = state;
-      const d = defaults(template, companyName);
+      const d = defaults(template, companyName, feeTerms);
       setTitle(d.title);
       setBody(d.body);
     }
-  }, [state, template, companyName]);
+  }, [state, template, companyName, feeTerms]);
 
   const changeTemplate = (t: LetterTemplateValue) => {
     setTemplate(t);
-    const d = defaults(t, companyName);
+    if (t !== "CONSENT" && recipient === RECIPIENT_PENDING_CONSENT) setRecipient(ALL_MEMBERS);
+    const d = defaults(t, companyName, feeTerms);
     setTitle(d.title);
     setBody(d.body);
   };
@@ -85,10 +97,16 @@ export function LetterComposer({
           <label className="block text-sm text-gray-600 mb-1">宛先</label>
           <select
             name="recipient"
-            defaultValue={ALL_MEMBERS}
+            value={recipient}
+            onChange={(e) => setRecipient(e.target.value)}
             className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
           >
             <option value={ALL_MEMBERS}>全メンバー(有効なメンバー全員)</option>
+            {template === "CONSENT" && pendingConsentCount > 0 && (
+              <option value={RECIPIENT_PENDING_CONSENT}>
+                送り直し: 同意書が未対応の人だけ({pendingConsentCount}名)
+              </option>
+            )}
             {users.map((u) => (
               <option key={u.id} value={u.id}>
                 {u.name}
@@ -98,6 +116,36 @@ export function LetterComposer({
           </select>
         </div>
       </div>
+      {template === "CONSENT" && (
+        <div>
+          <label className="block text-sm text-gray-600 mb-1">
+            第4項(前払い)の手数料の書き方
+          </label>
+          <select
+            value={feeTerms ? "on" : "off"}
+            onChange={(e) => {
+              const on = e.target.value === "on";
+              setFeeTerms(on);
+              // 雛形を出し直す(本文に手で加えた変更は消える)
+              setBody(newYearConsentTemplate(companyName, { advanceFeeEnabled: on }));
+            }}
+            className="w-full md:w-1/2 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          >
+            <option value="on">手数料がかかる(率・無料の日数・計算例を書く)</option>
+            <option value="off">手数料は現在0円(かける前に知らせる)</option>
+          </select>
+          <p
+            className={`text-xs mt-1 ${
+              feeTerms === advanceFeeEnabled ? "text-gray-500" : "text-rose-600 font-medium"
+            }`}
+          >
+            今の設定は「前払いの手数料: {advanceFeeEnabled ? "オン" : "オフ(0円)"}」です。
+            {feeTerms !== advanceFeeEnabled &&
+              "文面と設定が食い違っています。メンバーが申請の画面で見る手数料と合うように、設定か文面のどちらかをそろえてから送ってください。"}
+            {" "}切り替えると雛形を出し直すので、本文に加えた変更は消えます。
+          </p>
+        </div>
+      )}
       <div>
         <label className="block text-sm text-gray-600 mb-1">件名</label>
         <input
@@ -140,6 +188,17 @@ export function LetterComposer({
           <p>
             受け取った人は、項目ごとに同意のチェックを入れ、本名の入力・手書きの署名・パスワードの再入力(本人確認)をして同意します。「同意しない」も選べ、その場合は理由とあわせて「送信したおてがみ」に表示されます。
           </p>
+          {recipient === RECIPIENT_PENDING_CONSENT ? (
+            <p className="font-medium text-amber-800">
+              送り直し: まだ回答していない人の前の同意書を取り下げ、この本文の新しい版を送ります。前の版には回答できなくなります(記録は残ります)。同意済み・「同意しない」で回答済みの人には送りません。
+            </p>
+          ) : (
+            pendingConsentCount > 0 && (
+              <p>
+                同意書が未対応の人が {pendingConsentCount}名 います。本文を直して送り直すときは、宛先で「送り直し: 同意書が未対応の人だけ」を選んでください。
+              </p>
+            )
+          )}
           <p>
             署名は、メンバー管理で登録した本名と一致したときだけ受け付けます。送る前に、宛先の本名を登録してください。
           </p>

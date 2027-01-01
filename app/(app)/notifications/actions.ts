@@ -11,6 +11,8 @@ import {
   CONSENT_IDENTITY_METHOD,
   LETTER_TEMPLATES,
   PROCEDURE_LABEL,
+  RECIPIENT_ALL_MEMBERS,
+  RECIPIENT_PENDING_CONSENT,
   normalizeSignature,
   parseConsent,
 } from "@/lib/letters";
@@ -22,7 +24,7 @@ function revalidate() {
   revalidatePath("/", "layout");
 }
 
-const ALL_MEMBERS = "__ALL_MEMBERS__";
+const ALL_MEMBERS = RECIPIENT_ALL_MEMBERS;
 
 const sendSchema = z.object({
   template: z.enum(LETTER_TEMPLATES.map((t) => t.value) as ["MESSAGE", "NDA", "CONSENT"]),
@@ -50,16 +52,30 @@ export async function sendLetter(
   }
   const d = parsed.data;
 
-  const recipients =
-    d.recipient === ALL_MEMBERS
-      ? await prisma.user.findMany({
-          where: { active: true, role: "MEMBER" },
-          select: { id: true, name: true, legalName: true },
-        })
-      : await prisma.user.findMany({
-          where: { id: d.recipient, active: true },
-          select: { id: true, name: true, legalName: true },
-        });
+  // 送り直し: 同意書が未対応(同意も「同意しない」もまだ)の人だけが宛先
+  const resend = d.recipient === RECIPIENT_PENDING_CONSENT;
+  if (resend && d.template !== "CONSENT") {
+    return { error: "送り直しは同意書だけで使えます" };
+  }
+  const pendingConsent = {
+    kind: "PROCEDURE" as const,
+    procedureType: "CONSENT" as const,
+    completedAt: null,
+    declinedAt: null,
+    withdrawnAt: null,
+  };
+  const select = { id: true, name: true, legalName: true };
+  const recipients = resend
+    ? await prisma.user.findMany({
+        where: { active: true, letters: { some: pendingConsent } },
+        select,
+      })
+    : d.recipient === ALL_MEMBERS
+      ? await prisma.user.findMany({ where: { active: true, role: "MEMBER" }, select })
+      : await prisma.user.findMany({ where: { id: d.recipient, active: true }, select });
+  if (resend && recipients.length === 0) {
+    return { error: "未対応の同意書がある人はいません" };
+  }
   if (recipients.length === 0) {
     return { error: "送信できる宛先がいません" };
   }
@@ -71,31 +87,49 @@ export async function sendLetter(
 
   const procedureType = d.template === "MESSAGE" ? null : d.template;
   const isProcedure = procedureType !== null;
-  await prisma.letter.createMany({
+  const create = prisma.letter.createMany({
     data: recipients.map((r) => ({
       recipientId: r.id,
       senderId: admin.id,
       senderName: admin.name,
-      kind: isProcedure ? "PROCEDURE" : "MESSAGE",
+      kind: isProcedure ? ("PROCEDURE" as const) : ("MESSAGE" as const),
       procedureType,
       title: d.title,
       body: d.body,
     })),
   });
+  if (resend) {
+    // 前の版(未対応のものだけ)を取り下げてから新しい版を送る。回答済みのものは変えない
+    await prisma.$transaction([
+      prisma.letter.updateMany({
+        where: { ...pendingConsent, recipientId: { in: recipients.map((r) => r.id) } },
+        data: { withdrawnAt: new Date() },
+      }),
+      create,
+    ]);
+  } else {
+    await create;
+  }
 
   const kindLabel = procedureType ? PROCEDURE_LABEL[procedureType] : "メッセージ";
   const toLabel =
     d.recipient === ALL_MEMBERS
       ? `全メンバー(${recipients.length}名)`
-      : recipients[0].name;
-  await logAudit(admin, "おてがみ送信", `${kindLabel}「${d.title}」→ ${toLabel}`);
+      : resend
+        ? `未対応の${recipients.length}名(${recipients.map((r) => r.name).join("、")})`
+        : recipients[0].name;
+  await logAudit(
+    admin,
+    resend ? "同意書の送り直し" : "おてがみ送信",
+    `${kindLabel}「${d.title}」→ ${toLabel}${resend ? "。前の版は取り下げ" : ""}`,
+  );
   revalidate();
   // 同意書は本名で署名するため、本名が未登録の人は登録するまで同意できない
   const noLegalName =
     d.template === "CONSENT" ? recipients.filter((r) => !r.legalName) : [];
   return {
     ok:
-      `${toLabel} に送信しました` +
+      `${toLabel} に${resend ? "送り直しました(前の版は取り下げ)" : "送信しました"}` +
       (noLegalName.length > 0
         ? `。本名が未登録の人(${noLegalName.map((r) => r.name).join("、")})は、メンバー管理で本名を登録するまで同意できません`
         : ""),
@@ -145,6 +179,9 @@ export async function completeProcedure(
   });
   if (!letter) return { error: "手続きが見つかりません" };
   if (letter.completedAt) return { error: "この手続きは完了済みです" };
+  if (letter.withdrawnAt) {
+    return { error: "この同意書は取り下げられました。新しい版がおてがみBOXに届いています" };
+  }
   const isConsent = letter.procedureType === "CONSENT";
   if (isConsent && letter.declinedAt) {
     return { error: "この同意書は「同意しない」で回答済みです" };
@@ -209,7 +246,7 @@ export async function completeProcedure(
   const now = new Date();
   // 二重送信対策: 未完了のときだけ更新する
   const res = await prisma.letter.updateMany({
-    where: { id: letter.id, completedAt: null, declinedAt: null },
+    where: { id: letter.id, completedAt: null, declinedAt: null, withdrawnAt: null },
     data: {
       identityMethod: isConsent ? CONSENT_IDENTITY_METHOD : null,
       agreedItems,
@@ -251,10 +288,13 @@ export async function declineConsent(
   });
   if (!letter) return { error: "同意書が見つかりません" };
   if (letter.completedAt) return { error: "この同意書は同意済みです" };
+  if (letter.withdrawnAt) {
+    return { error: "この同意書は取り下げられました。新しい版がおてがみBOXに届いています" };
+  }
 
   const now = new Date();
   const res = await prisma.letter.updateMany({
-    where: { id: letter.id, completedAt: null, declinedAt: null },
+    where: { id: letter.id, completedAt: null, declinedAt: null, withdrawnAt: null },
     data: {
       declinedAt: now,
       declineReason: reason || null,
