@@ -1,10 +1,20 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { updateSetting, type SettingState } from "./actions";
 import { PAYROLL_METHOD_LABEL, PAYROLL_METHODS } from "@/lib/payroll";
 import type { PayrollMethod } from "@/lib/generated/prisma";
 import { BENEFIT_ITEMS, type BenefitToggles } from "@/lib/benefits";
+import {
+  PAY_LIMIT_DAYS,
+  jpDay,
+  jstYmd,
+  maxDaysToPay,
+  payMonthInfo,
+  payrollMonthOf,
+  scheduleError,
+  scheduleLabel,
+} from "@/lib/pay-schedule";
 
 
 const METHOD_DESC: Record<PayrollMethod, string> = {
@@ -21,12 +31,18 @@ export function SettingsForm({
   companyName,
   defaultPayrollMethod,
   benefits,
+  paySchedule,
 }: {
   companyName: string;
   defaultPayrollMethod: PayrollMethod;
   benefits: BenefitToggles;
+  paySchedule: { closingDay: number; payDay: number; payNextMonth: boolean; from: string };
 }) {
   const [state, action, pending] = useActionState(updateSetting, initial);
+  // 送信後も選んだ値を残すため、制御コンポーネントにする
+  const [closingDay, setClosingDay] = useState(paySchedule.closingDay);
+  const [payDay, setPayDay] = useState(paySchedule.payDay);
+  const [payNextMonth, setPayNextMonth] = useState(paySchedule.payNextMonth);
 
   return (
     <form
@@ -76,6 +92,16 @@ export function SettingsForm({
           ))}
         </div>
       </div>
+
+      <PayScheduleFields
+        closingDay={closingDay}
+        payDay={payDay}
+        payNextMonth={payNextMonth}
+        from={paySchedule.from}
+        onClosingDay={setClosingDay}
+        onPayDay={setPayDay}
+        onPayNextMonth={setPayNextMonth}
+      />
 
       <div>
         <span className="block text-sm font-medium mb-1">福利厚生の提供</span>
@@ -138,3 +164,132 @@ export function SettingsForm({
 
 const inputCls =
   "w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-brand";
+
+const DAYS = [...Array.from({ length: 28 }, (_, i) => i + 1), 0];
+const dayText = (d: number) => (d === 0 ? "月末" : `${d}日`);
+const selectCls =
+  "rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-brand";
+
+/** 給与の締め日と支給日。選んだ内容で、これからの支給日の例をその場で見せる */
+function PayScheduleFields({
+  closingDay,
+  payDay,
+  payNextMonth,
+  from,
+  onClosingDay,
+  onPayDay,
+  onPayNextMonth,
+}: {
+  closingDay: number;
+  payDay: number;
+  payNextMonth: boolean;
+  from: string;
+  onClosingDay: (n: number) => void;
+  onPayDay: (n: number) => void;
+  onPayNextMonth: (b: boolean) => void;
+}) {
+  const rule = { closingDay, payDay, payNextMonth };
+  const error = scheduleError(rule);
+  const schedule = { ...rule, from: new Date(from) };
+  const maxDays = error ? null : maxDaysToPay(rule);
+  // これからの3回分の例(今日が入る締めの期間から)
+  const first = payrollMonthOf(schedule, new Date());
+  const examples = error
+    ? []
+    : [0, 1, 2].map((i) => {
+        const k = first.year * 12 + (first.month - 1) + i;
+        const pay = { year: Math.floor(k / 12), month: (k % 12) + 1 };
+        return { pay, info: payMonthInfo(schedule, pay) };
+      });
+
+  return (
+    <div>
+      <span className="block text-sm font-medium mb-1">給与の締め日と支給日</span>
+      <span className="block text-xs text-gray-500 mb-2">
+        締め日までに終わった仕事(完了申請した日で数えます)を、次の支給日に払います。支給日が土日・祝日・年末年始(12月31日〜1月3日)に当たる月は、前の営業日に払います。
+      </span>
+      <div className="rounded-lg border border-gray-200 p-3 space-y-3">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="block">
+            <span className="block text-xs text-gray-500 mb-1">締め日</span>
+            <select
+              name="payrollClosingDay"
+              value={closingDay}
+              onChange={(e) => onClosingDay(Number(e.target.value))}
+              className={selectCls}
+            >
+              {DAYS.map((d) => (
+                <option key={d} value={d}>
+                  {dayText(d)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="block text-xs text-gray-500 mb-1">支給する月</span>
+            <select
+              name="payrollPayNextMonth"
+              value={payNextMonth ? "next" : "same"}
+              onChange={(e) => onPayNextMonth(e.target.value === "next")}
+              className={selectCls}
+            >
+              <option value="next">締めた月の翌月</option>
+              <option value="same">締めた月のうち(当月)</option>
+            </select>
+          </label>
+          <label className="block">
+            <span className="block text-xs text-gray-500 mb-1">支給日</span>
+            <select
+              name="payrollPayDay"
+              value={payDay}
+              onChange={(e) => onPayDay(Number(e.target.value))}
+              className={selectCls}
+            >
+              {DAYS.map((d) => (
+                <option key={d} value={d}>
+                  {dayText(d)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!error && <span className="text-sm font-semibold pb-2">{scheduleLabel(rule)}</span>}
+        </div>
+
+        {error ? (
+          <p className="text-sm text-red-600">{error}</p>
+        ) : (
+          <>
+            <ul className="text-xs text-gray-600 space-y-0.5">
+              {examples.map(({ pay, info }) => (
+                <li key={`${pay.year}-${pay.month}`}>
+                  {info.period
+                    ? `${jpDay(info.period.start)}〜${jpDay(info.period.end)}に終わった仕事`
+                    : "(この月は対象の期間なし)"}
+                  {" → "}
+                  <span className="font-medium text-gray-900">
+                    {jpDay(info.payDate, true)}に支給
+                  </span>
+                  ({pay.year}年{pay.month}月分)
+                  {info.movedFrom && ` ※${jpDay(info.movedFrom)}が休みのため前倒し`}
+                </li>
+              ))}
+            </ul>
+            <p
+              className={`text-xs ${maxDays! > PAY_LIMIT_DAYS ? "text-amber-700" : "text-gray-500"}`}
+            >
+              仕事を受け取ってから支給まで、最長 {maxDays} 日です。
+              {maxDays! > PAY_LIMIT_DAYS + 2
+                ? "フリーランス法の期限(受け取りから60日以内。月ごとの締めでは2か月以内)を超えます。従業員がいる発注者や、役員が2人以上いる法人は、この設定では法律違反になるおそれがあります。"
+                : maxDays! > PAY_LIMIT_DAYS
+                  ? "60日を少し超えますが、月ごとに締める場合は「2か月以内」として扱われ、フリーランス法上は問題とされません(公正取引委員会 Q&A)。"
+                  : "フリーランス法の期限(受け取りから60日以内)に収まります。"}
+            </p>
+          </>
+        )}
+        <p className="text-xs text-gray-500">
+          このルールは {jpDay(jstYmd(new Date(from)), true)} 以後の仕事・食事・経費に使います。それより前の分は、これまでどおり「その月の分」として数えます。あとから締め日を変えると、まだ確定していない月の給与の中身が入れ替わります。変える前に、確定していない月がないか確認してください。
+        </p>
+      </div>
+    </div>
+  );
+}

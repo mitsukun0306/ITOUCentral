@@ -816,7 +816,7 @@ function TaskFormModal({
                 onChange={(e) => setPayout(e.target.value)}
                 className={inputCls}
               >
-                <option value="">自動(完了月に計上)</option>
+                <option value="">自動(締め日で決まる月に計上)</option>
                 {payoutOptions.map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}

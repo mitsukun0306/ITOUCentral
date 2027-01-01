@@ -1,7 +1,7 @@
 // 料金提案の計算(DB にも AI にも依存しない純粋関数)。
 // AI が出した金額はそのまま信用せず、ここで「予算を超えない・整数円・実際に設定できる額」に直す。
 import { taskAmount, type RewardTask } from "@/lib/reward";
-import { toJstDateInput } from "@/lib/format";
+import { payrollMonthOf, type PaySchedule } from "@/lib/pay-schedule";
 
 /** 提案額を丸める単位(円) */
 export const PRICE_STEP = 100;
@@ -37,28 +37,27 @@ export type RawProposal = {
 };
 
 /**
- * タスクの報酬がどの月の支払いになる見込みか。
- * 支給月の指定があればその月。無ければ期限の月(過ぎていれば今月)、期限も無ければ今月。
+ * まだ完了していないタスクの報酬が、どの支給月の支払いになる見込みか。
+ * 支給月の指定があればその月。無ければ、仕事が終わる見込みの日を締め日で区切って決まる月。
+ * 終わる見込みの日 = 完了申請中なら申請した日、そうでなければ期限(過ぎていれば・無ければ今日)。
  */
 export function expectedPayoutMonth(
   task: {
     payoutYear: number | null;
     payoutMonth: number | null;
     dueDate: Date | null;
+    submittedAt?: Date | null;
   },
-  now: { year: number; month: number },
+  now: Date,
+  schedule: PaySchedule,
 ): { year: number; month: number } {
   if (task.payoutYear != null && task.payoutMonth != null) {
     return { year: task.payoutYear, month: task.payoutMonth };
   }
-  if (task.dueDate) {
-    const ymd = toJstDateInput(task.dueDate);
-    const due = { year: Number(ymd.slice(0, 4)), month: Number(ymd.slice(5, 7)) };
-    const isFuture =
-      due.year > now.year || (due.year === now.year && due.month > now.month);
-    if (isFuture) return due;
-  }
-  return now;
+  const finish =
+    task.submittedAt ??
+    (task.dueDate && task.dueDate.getTime() > now.getTime() ? task.dueDate : now);
+  return payrollMonthOf(schedule, finish);
 }
 
 /** 報酬額を amount にするための、タスクの入力値(方式は変えない) */

@@ -5,8 +5,9 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
-import { yen, jstMidnight, formatDate, jstYearMonth } from "@/lib/format";
-import { getBenefitToggles } from "@/lib/payroll";
+import { yen, jstMidnight, formatDate } from "@/lib/format";
+import { getBenefitToggles, getPaySchedule } from "@/lib/payroll";
+import { payrollMonthOf } from "@/lib/pay-schedule";
 import { BENEFIT_ITEMS, benefitUnavailableMessage, type BenefitKey } from "@/lib/benefits";
 
 async function requireAdmin() {
@@ -141,14 +142,14 @@ export async function submitExpense(
 }
 
 /**
- * 経費精算は承認月の給与(厚生費)に加算される。対象月の給与が確定済みだと
+ * 経費精算は、承認した日を締め日で区切って決まる支給月の給与(厚生費)に加算される。対象月の給与が確定済みだと
  * 承認しても支給されない / 確定額とずれるため、その場合は変更を拒否する。
  */
 async function expensePayrollLock(
   userId: string,
   decidedAt: Date,
 ): Promise<string | null> {
-  const { year, month } = jstYearMonth(decidedAt);
+  const { year, month } = payrollMonthOf(await getPaySchedule(), decidedAt);
   const p = await prisma.payroll.findUnique({
     where: { userId_year_month: { userId, year, month } },
     select: { status: true },
@@ -168,7 +169,7 @@ async function decideExpense(
   const before = await prisma.expenseRequest.findUnique({ where: { id } });
   if (!before) throw new Error("申請が見つかりません");
   const now = new Date();
-  // 承認すると今月の給与に加算 / 承認済みを変更すると承認月の給与から外れる
+  // 承認すると、承認日で決まる支給月の給与に加算 / 承認済みを変更すると、その月の給与から外れる
   const lock =
     (status === "APPROVED" && (await expensePayrollLock(before.userId, now))) ||
     (before.status === "APPROVED" &&

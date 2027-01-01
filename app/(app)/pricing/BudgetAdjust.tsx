@@ -151,7 +151,7 @@ export function BudgetAdjust({
                         <span className="text-brand">実行すると、本人に承諾をお願いします</span>
                       )}
                     </p>
-                    {r.deadline && <Deadline ymd={r.deadline} />}
+                    {r.deadline && <Deadline ymd={r.deadline} payDate={r.deferPayDate} />}
                   </li>
                 ))}
               </ul>
@@ -282,10 +282,14 @@ function RowHead({ row, right }: { row: DeferRow; right?: React.ReactNode }) {
   );
 }
 
-function Deadline({ ymd }: { ymd: string }) {
+function Deadline({ ymd, payDate }: { ymd: string; payDate: string | null }) {
   return (
     <p className="text-xs text-amber-700">
       仕事は終わっています。受け取りから60日目は {jpDate(ymd)} です。
+      {payDate &&
+        (payDate > ymd
+          ? ` 翌月に回すと支給日は ${jpDate(payDate)} で、60日を過ぎます。`
+          : ` 翌月に回したときの支給日は ${jpDate(payDate)} で、60日以内です。`)}
     </p>
   );
 }
@@ -318,7 +322,7 @@ function TaskControls({
           返事待ち: {row.pending.text}(新しくお願いすると、このお願いは取り下げられます)
         </p>
       )}
-      {row.deadline && <Deadline ymd={row.deadline} />}
+      {row.deadline && <Deadline ymd={row.deadline} payDate={row.deferPayDate} />}
       <div className="flex flex-wrap items-center gap-2">
         <select value={to} onChange={(e) => setTo(e.target.value)} className={field} aria-label="先送りする月">
           {months.map((m) => (

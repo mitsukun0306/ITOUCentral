@@ -1,7 +1,8 @@
 import "server-only";
 import { prisma } from "@/lib/db";
-import { jstYearMonth, yen } from "@/lib/format";
-import { basePayoutMonth, taskPayable, type YearMonth } from "@/lib/payroll";
+import { yen } from "@/lib/format";
+import type { PaySchedule } from "@/lib/pay-schedule";
+import { basePayoutMonth, getPaySchedule, taskPayable, type YearMonth } from "@/lib/payroll";
 import { expectedPayoutMonth } from "@/lib/pricing";
 import { taskAmount } from "@/lib/reward";
 import type { PayoutChangeRequest, Task } from "@/lib/generated/prisma";
@@ -12,13 +13,16 @@ export const isFinished = (t: Pick<Task, "status">) =>
   t.status === "DONE" || t.status === "REVIEW";
 
 /** いまの支払いの前提: 払う額と、もとの支給月 */
-export function payoutBasis(task: Task): { amount: number; base: YearMonth } {
+export function payoutBasis(
+  task: Task,
+  schedule: PaySchedule,
+): { amount: number; base: YearMonth } {
   return {
     amount: isFinished(task) ? taskPayable(task) : taskAmount(task),
     base:
       task.status === "DONE"
-        ? basePayoutMonth(task)
-        : expectedPayoutMonth(task, jstYearMonth()),
+        ? basePayoutMonth(task, schedule)
+        : expectedPayoutMonth(task, new Date(), schedule),
   };
 }
 
@@ -88,7 +92,7 @@ export async function changeBlocker(
   task: Task,
 ): Promise<string | null> {
   if (task.assigneeId !== r.userId) return "このタスクの担当者が変わっています";
-  const now = payoutBasis(task);
+  const now = payoutBasis(task, await getPaySchedule());
   if (now.amount !== r.amount) return "お願いのあとに、このタスクの報酬が変わっています";
   if (now.base.year !== r.fromYear || now.base.month !== r.fromMonth) {
     return "お願いのあとに、このタスクの支給月が変わっています";

@@ -16,7 +16,7 @@ import {
   payoutBasis,
   ymLabel,
 } from "@/lib/payout-change";
-import type { YearMonth } from "@/lib/payroll";
+import { getPaySchedule, type YearMonth } from "@/lib/payroll";
 import type { Task } from "@/lib/generated/prisma";
 import type { PricingState } from "./actions";
 
@@ -48,7 +48,7 @@ async function defer(
   to: YearMonth,
   newDueDate: Date | null,
 ): Promise<Outcome> {
-  const { amount, base } = payoutBasis(task);
+  const { amount, base } = payoutBasis(task, await getPaySchedule());
   if (to.year * 12 + to.month <= base.year * 12 + base.month) {
     return { error: "先送りする月は、今の支給月より後にしてください" };
   }
@@ -207,7 +207,7 @@ export async function requestSplit(taskId: string, count: number): Promise<Prici
   }
   if (task.assigneeId === null) return { error: "担当者がいないタスクは分割できません" };
 
-  const { amount, base } = payoutBasis(task);
+  const { amount, base } = payoutBasis(task, await getPaySchedule());
   if (amount < count) return { error: "報酬額が小さすぎて、この回数には分けられません" };
   const { later } = equalSplit(amount, base, count);
   const locked = await confirmedAmong(task.assigneeId, [base, ...later]);

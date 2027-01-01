@@ -2,9 +2,10 @@ import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import {
   getBenefitToggles,
+  getPaySchedule,
   mealAllowanceForMonth,
-  monthRange,
 } from "@/lib/payroll";
+import { jpDay, payMonthInfo, payrollMonthOf, payrollRanges } from "@/lib/pay-schedule";
 import { jstDayStart, jstYearMonth } from "@/lib/format";
 import { BenefitsPanel } from "./BenefitsPanel";
 import { purgeOldMealReceipts } from "./actions";
@@ -27,15 +28,25 @@ export default async function BenefitsPage() {
   const todayStart = jstDayStart();
   const { year, month } = jstYearMonth();
 
-  // 食事補助: 当月の自分の記録と補助情報
-  const [mealStart, mealEnd] = monthRange(year, month);
+  // 食事補助: 今日が入る締めの期間(= 次に締まる支給月)の、自分の記録と補助情報
+  const schedule = await getPaySchedule();
+  const payMonth = payrollMonthOf(schedule, new Date());
+  const mealRanges = payrollRanges(schedule, payMonth);
   const meals = show.meal
     ? await prisma.mealRecord.findMany({
-        where: { userId: user.id, date: { gte: mealStart, lt: mealEnd } },
+        where: {
+          userId: user.id,
+          OR: mealRanges.map(([gte, lt]) => ({ date: { gte, lt } })),
+        },
         orderBy: { date: "desc" },
       })
     : [];
-  const mealInfo = await mealAllowanceForMonth(user.id, year, month);
+  const mealInfo = await mealAllowanceForMonth(user.id, payMonth.year, payMonth.month);
+  const payInfo = payMonthInfo(schedule, payMonth);
+  const mealPayNote =
+    payInfo.applies && payInfo.period
+      ? `${jpDay(payInfo.period.start)}〜${jpDay(payInfo.period.end)}の食事と、その間に承認された経費は、${payMonth.year}年${payMonth.month}月分の給与として${jpDay(payInfo.payDate)}に支給します(${payInfo.label})。`
+      : null;
 
   // 管理者: 全メンバーの食事補助申請履歴(直近50件)
   const allMeals = isAdmin
@@ -95,6 +106,7 @@ export default async function BenefitsPage() {
         status: m.status,
       }))}
       mealInfo={mealInfo}
+      mealPayNote={mealPayNote}
       allMeals={allMeals.map((m) => ({
         id: m.id,
         userName: m.user.name,
